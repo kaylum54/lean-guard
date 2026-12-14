@@ -7,6 +7,8 @@ open LeanGuard
 #print axioms G4_unknown_rejected
 #print axioms G4_malformed_rejected
 #print axioms G4_lookups_rejected
+#print axioms G4_lookups_check
+#print axioms v0WithLookupTx_rejected
 #print axioms G4_structure
 #print axioms G5_roundtrip
 #print axioms nonvacuous_sol_transfer

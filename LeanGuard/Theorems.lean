@@ -146,6 +146,37 @@ theorem G4_lookups_rejected {r rest : Bytes} {k : Nat} (h : decCompact r = some 
     lookupsTail r = .error .addressLookups := by
   simp [lookupsTail, h]
 
+/-- G4c at the level of `check`: a transaction whose message is v0 (prefix byte 0x80) and whose
+lookup-table count after the instructions is non-zero is rejected with `addressLookups`, whatever
+the policy. (Found missing by claims-check: the earlier G4c was about `lookupsTail` alone.) -/
+theorem G4_lookups_check {p : Policy} {b r1 sigs body tail rest : Bytes} {ns k : Nat}
+    {hdr : Header} {keys : List Pubkey} {bh : Bytes} {ixs : List CIx}
+    (hs : decCompact b = some (ns, r1)) (ht : takeN (64 * ns) r1 = some (sigs, 0x80 :: body))
+    (hb : decodeBody body = some (hdr, keys, bh, ixs, tail))
+    (hl : decCompact tail = some (k + 1, rest)) :
+    check p b = .reject .addressLookups := by
+  simp [check, decodeTx, decodeMessage, need, hs, ht, hb, lookupsTail, hl, bind, Except.bind,
+    pure, Except.pure]
+
+/-- Control for `G4_lookups_check` on a concrete transaction: one zero signature, a v0 message with
+one key and no instructions, followed by one lookup table. -/
+def lutTail : Bytes := [1] ++ List.replicate 32 7 ++ [1, 0, 0]
+def v0Body : Bytes := [1, 0, 0, 1] ++ List.replicate 32 1 ++ List.replicate 32 9 ++ [0] ++ lutTail
+def v0WithLookupTx : Bytes := [1] ++ (List.replicate 64 0 ++ 0x80 :: v0Body)
+
+theorem v0Body_decodes :
+    decodeBody v0Body = some (⟨1, 0, 0⟩, [List.replicate 32 1], List.replicate 32 9, [], lutTail) := by
+  simp [decodeBody, v0Body, readLE, takeN, decCompact, readKeys, readIxs, decLE]
+
+theorem v0WithLookupTx_rejected (p : Policy) : check p v0WithLookupTx = .reject .addressLookups := by
+  have ht := takeN_append (List.replicate 64 0) (0x80 :: v0Body)
+  simp only [List.length_replicate] at ht
+  have hs : decCompact v0WithLookupTx = some (1, List.replicate 64 0 ++ 0x80 :: v0Body) := by
+    unfold v0WithLookupTx; simp only [List.singleton_append]; simp [decCompact]
+  have hl : decCompact lutTail = some (0 + 1, List.replicate 32 7 ++ [1, 0, 0]) := by
+    unfold lutTail; simp [decCompact]
+  exact G4_lookups_check hs ht v0Body_decodes hl
+
 /-- G4d: acceptance implies a complete parse, header = exactly one writable signer, fee payer is
 the agent, no duplicate keys, all indexes in range, and the program is never key 0. -/
 theorem G4_structure {p : Policy} {b : Bytes} (h : check p b = .accept) :

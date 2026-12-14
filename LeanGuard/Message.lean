@@ -83,6 +83,18 @@ def lookupsTail (r : Bytes) : Except Reason Unit :=
   | some (_ + 1, _) => .error .addressLookups
   | none => .error .malformed
 
+/-- The part shared by legacy and v0: header, keys, blockhash, instructions; returns the rest. -/
+def decodeBody (r : Bytes) : Option (Header × List Pubkey × Bytes × List CIx × Bytes) := do
+  let (s, r) ← readLE 1 r
+  let (ros, r) ← readLE 1 r
+  let (rou, r) ← readLE 1 r
+  let (nk, r) ← decCompact r
+  let (keys, r) ← readKeys nk r
+  let (bh, r) ← takeN 32 r
+  let (ni, r) ← decCompact r
+  let (ixs, r) ← readIxs ni r
+  pure (⟨s, ros, rou⟩, keys, bh, ixs, r)
+
 def decodeMessage (b : Bytes) : Except Reason Msg := do
   let (versioned, r) ← match b with
     | [] => Except.error Reason.malformed
@@ -90,17 +102,10 @@ def decodeMessage (b : Bytes) : Except Reason Msg := do
       if b0 < 0x80 then pure (false, b)
       else if b0 = 0x80 then pure (true, r)
       else Except.error Reason.unsupportedVersion
-  let (s, r) ← need (readLE 1 r)
-  let (ros, r) ← need (readLE 1 r)
-  let (rou, r) ← need (readLE 1 r)
-  let (nk, r) ← need (decCompact r)
-  let (keys, r) ← need (readKeys nk r)
-  let (bh, r) ← need (takeN 32 r)
-  let (ni, r) ← need (decCompact r)
-  let (ixs, r) ← need (readIxs ni r)
+  let (header, keys, bh, ixs, r) ← need (decodeBody r)
   if versioned then lookupsTail r
   else if r ≠ [] then Except.error Reason.malformed
-  pure { versioned, header := ⟨s, ros, rou⟩, keys, blockhash := bh, ixs }
+  pure { versioned, header, keys, blockhash := bh, ixs }
 
 /-- A full transaction: compact-u16 signature count, 64-byte signatures, message. -/
 def decodeTx (b : Bytes) : Except Reason Msg := do

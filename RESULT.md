@@ -7,13 +7,13 @@ Every number below was printed by the command named, run on the final commit.
 | Check | Command | Output |
 |---|---|---|
 | Lean build | `wsl -d Ubuntu -- bash scripts/build.sh` (clean) | `Build completed successfully (27 jobs)`, 27 s wall; slowest Lean file `LeanGuard.Theorems` 2.7 s; linking the exe 14 s |
-| Hygiene + axioms | `wsl -d Ubuntu -- bash scripts/hygiene.sh` | no forbidden tokens; 11 headline theorems and 9 controls depend on at most `propext`, `Classical.choice`, `Quot.sound` |
+| Hygiene + axioms | `wsl -d Ubuntu -- bash scripts/hygiene.sh` | no forbidden tokens; 13 theorems in Theorems.lean and 9 generated controls (22 census lines) depend on at most `propext`, `Classical.choice`, `Quot.sound` |
 | Node tests | `npm test` | `tests 11`, `pass 11`, `fail 0` |
 | Policy hand cases | `test/policy.test.ts` | 32 hand cases with expected reasons, plus fee report and lookup-table cases |
 | Random differential | `test/differential.test.ts` | `1000 txs ... all fields equal`; `300 prefixes, all rejected`; `200 random amounts match` |
 | Real mainnet differential | `test/real.test.ts` (1,000 txs from 4 mainnet blocks, fetched read-only) | 213 legacy and 211 v0 decoded field-equal to `@solana/kit`; 124 v0 with lookups and 452 v1 rejected as designed; `mismatches 0` |
 | CLI exit codes | `wsl -d Ubuntu -- bash scripts/cli-smoke.sh` | accept exit 0, overspend exit 1, bad base64 exit 2, missing policy exit 2 |
-| Line counts | `bash scripts/loc.sh` | checker 354 non-blank lines (Bytes, Instr, Message, Policy; includes 4 small lemmas); proofs 179 (Theorems.lean); generated controls 81; unproved CLI glue 157; TS harness 128 |
+| Line counts | `bash scripts/loc.sh` | checker 358 non-blank lines (Bytes, Instr, Message, Policy; includes 4 small lemmas); proofs 206 (Theorems.lean); generated controls 81; unproved CLI glue 157; TS harness 128 |
 | Demo | `wsl -d Ubuntu -- bash scripts/demo.sh` | five verdicts below, log in `demo/DEMO-LOG.md` |
 
 `guardedSign` and the MCP tool `check_transaction` both run the compiled `lean-guard` executable. There is no TypeScript checker.
@@ -52,6 +52,10 @@ Left for later:
 - Whole-message round trip and canonicality of accepted bytes; a wire grammar written separately from the decoder.
 - Swaps and routers. They need modelled CPI effects; an allowlist alone cannot cover them.
 - Byte-level kernel examples of `check` on full transactions (blocked by the default recursion depth, which may not be raised).
+
+## Fix after claims-check
+
+The claims-check tool (`claims-check/examples/lean-guard/84adb86/CANDIDATE-UNVERIFIED.md`) found that G4's lookup-table claim was proved only about the helper `lookupsTail`. If the decoder stopped calling it, every G4 theorem would still have compiled. The code was right; the statement was too narrow. Added `G4_lookups_check`, which says `check` rejects any v0 transaction with a non-zero lookup-table count. Added `v0WithLookupTx_rejected`, which proves `check` rejects a concrete v0 transaction with one table. The decoder's shared part moved into `decodeBody` so the theorem can name it. Mutation check: with `if versioned then lookupsTail r` changed to `if versioned then pure ()` in `LeanGuard/Message.lean`, `lake build LeanGuard.Theorems` failed at `G4_lookups_check` (`unsolved goals`); the line was then restored.
 
 ## Next
 
