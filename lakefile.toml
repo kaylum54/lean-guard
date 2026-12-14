@@ -1,0 +1,10 @@
+name = "lean-guard"
+version = "0.0.1"
+defaultTargets = ["LeanGuard", "lean-guard"]
+
+[[lean_lib]]
+name = "LeanGuard"
+
+[[lean_exe]]
+name = "lean-guard"
+root = "Main"

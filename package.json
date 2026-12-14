@@ -1,0 +1,21 @@
+{
+  "name": "lean-guard",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/differential.test.ts test/harness.test.ts test/policy.test.ts",
+    "demo": "node demo/run.ts",
+    "mcp": "node harness/mcp.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@solana-program/compute-budget": "^0.20.0",
+    "@solana-program/system": "^0.16.0",
+    "@solana-program/token": "^0.18.0",
+    "@solana-program/token-2022": "^0.20.2",
+    "@solana/kit": "^8.6.0",
+    "litesvm": "^1.6.4",
+    "zod": "^4.6.7"
+  }
+}
