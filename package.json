@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test test/differential.test.ts test/harness.test.ts test/policy.test.ts",
+    "test": "node --test test/policy.test.ts test/differential.test.ts test/real.test.ts test/harness.test.ts",
     "demo": "node demo/run.ts",
     "mcp": "node harness/mcp.ts"
   },

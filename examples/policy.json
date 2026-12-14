@@ -1,0 +1,21 @@
+{
+  "agent": "AwNCLjzytt5WqaPJZAPrMzPSEhbdbs52Ki2dBihrL5GN",
+  "programs": [
+    "11111111111111111111111111111111",
+    "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+    "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+    "ComputeBudget111111111111111111111111111111"
+  ],
+  "solCap": "1000000000",
+  "tokenCaps": {
+    "5ABoipj2wRCoo9Ss4q2giMX1z7Zn444CyLfGQkhJPKVx": "5000000"
+  },
+  "tokenAccounts": {
+    "FsSGH1N119vSsZMpLyfawkb2TmycDJxB6NAau4vyLbBF": "5ABoipj2wRCoo9Ss4q2giMX1z7Zn444CyLfGQkhJPKVx"
+  },
+  "destinations": [
+    "4fdu8LYfEturTU4h6pWiKfmn8FJTYCT3eP5X2CB36KDP",
+    "75h71s6D5euTLfB3vX2Fyg3uy86ZFocSUhcjP6THZsDf"
+  ],
+  "maxCuPrice": "100000"
+}
