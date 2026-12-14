@@ -142,7 +142,7 @@ partial def eachLine (f : String → IO Unit) : IO Unit := do
     let line ← stdin.getLine
     if line.isEmpty then return
     let t := line.trimAscii.toString
-    if !t.isEmpty then f t
+    f t
     loop
   loop
 
