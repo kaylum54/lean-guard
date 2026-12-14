@@ -35,6 +35,7 @@ wsl -d Ubuntu -- bash scripts/build.sh      # lake build under a 5 GB memory cap
 wsl -d Ubuntu -- bash scripts/hygiene.sh    # forbidden-tactic grep + #print axioms per theorem
 npm install && npm test                     # policy, differential, real-mainnet and harness tests
 wsl -d Ubuntu -- bash scripts/demo.sh       # five-transaction demo on LiteSVM, writes demo/DEMO-LOG.md
+node demo/run.ts --cluster devnet --log demo/DEVNET-LOG.md   # same five on devnet, agent key in demo/.keys/
 ```
 
 On Windows, call WSL with `MSYS_NO_PATHCONV=1` from Git Bash. The demo runs inside WSL because the `litesvm` package ships Linux and macOS binaries only (`~/node` holds a Linux Node 24, see `scripts/wsl-node.sh`).

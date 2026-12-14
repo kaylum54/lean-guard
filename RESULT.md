@@ -28,7 +28,14 @@ Every number below was printed by the command named, run on the final commit.
 
 ## Devnet
 
-Not run. `node demo/devnet-airdrop.ts` made a throwaway keypair (saved in gitignored `demo/.keys/`) and tried one airdrop: `HTTP error (410): Gone`. The devnet demo waits on Kay funding **4aHXBmGSjxGvdgq8pDQRusyizVAKT7SzVDnkEvYWGTuk** with about 1 devnet SOL. No mainnet transaction was sent; mainnet was only read (`getBlock`).
+Run on devnet with `node demo/run.ts --cluster devnet --log demo/DEVNET-LOG.md`. The agent is the throwaway **4aHXBmGSjxGvdgq8pDQRusyizVAKT7SzVDnkEvYWGTuk** (keypair in gitignored `demo/.keys/`), funded by Kay with 5 devnet SOL. The same five cases ran; the four rejections were never signed. Log with explorer links: `demo/DEVNET-LOG.md`.
+
+- Accepted 0.5 SOL transfer to an allowlisted friend, confirmed: [QVR9Nhdd…](https://explorer.solana.com/tx/QVR9NhddezvVxBQ4fXtNUuDbvn19LX6yqXqSTcMobpYndf1YJVFDmUFmkMixBBNsi7zxSBqxRLmLXs4RHSt6okx?cluster=devnet). Agent lost 500,005,060 lamports (fee 5,060, guard fee bound 7,000).
+- Unguarded control: the 0.2 SOL hidden transfer (System Transfer data plus one trailing byte), which the guard rejects with `unknown_instruction`, signed without the guard and confirmed on devnet: [5MsJ7fGX…](https://explorer.solana.com/tx/5MsJ7fGXBd9JVeDavkxaBnFouwkqhCPFoihom5XB5AdtMS4jgGBkVgDCqfAWdZpxL2UAoWtTbhizMAzExeiRvHWG?cluster=devnet). The stranger went from 0 to 0.2 SOL.
+- Balances read from chain: before agent 5 SOL, friend 0, stranger 0; after agent 4.29998994 SOL, friend 0.5 SOL, stranger 0.2 SOL.
+- The Approve case was built against a random token-account address. It was rejected before signing, so no mint or token account was created.
+
+No mainnet transaction was sent; mainnet was only read (`getBlock`).
 
 ## Spec reviews: what was taken and what was left
 
@@ -59,9 +66,8 @@ The claims-check tool (`claims-check/examples/lean-guard/84adb86/CANDIDATE-UNVER
 
 ## Next
 
-1. Fund the devnet address above and run the five transactions on devnet.
-2. Decode the v1 wire format (45% of the sampled mainnet transactions) and lookup tables with resolved addresses passed in.
-3. The SOL execution-soundness theorem.
-4. A session budget in `guardedSign` with a persisted ledger.
+1. Decode the v1 wire format (45% of the sampled mainnet transactions) and lookup tables with resolved addresses passed in.
+2. The SOL execution-soundness theorem.
+3. A session budget in `guardedSign` with a persisted ledger.
 
 Not checked: the MCP server against a real agent client (only the SDK client in tests), and Windows-native Lean builds (Lean runs in WSL only).
