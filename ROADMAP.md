@@ -2,7 +2,7 @@
 
 Lean Guard sits between an agent and its key. Each step below widens what it can check while keeping the same rule: the compiled Lean checker decides, and every claim has a theorem and a "Not proven" line.
 
-## v0 (today, 9b91a2e)
+## v0 (9b91a2e)
 Direct SOL and SPL `TransferChecked` payments to allowed addresses, a per-transaction cap including the fee, compute-budget limits, everything else rejected. MCP tool and `guardedSign`.
 
 ## v1: trade on our AMM with a proved price bound
@@ -15,8 +15,10 @@ A session budget: per-mint caps over a time window, stored beside the key and up
 
 Example: an agent with a 2 SOL daily budget sends ten 0.19 SOL payments; the eleventh is rejected (`budget_exhausted`) even though it is under the per-transaction cap.
 
-## v3: our own money goes through it
+## v3: our own money goes through it (partly done)
 Lean Directory's bounty payouts (x402 rail and the mainnet escrow) are signed by an agent. That agent signs only through Lean Guard, with a policy naming the escrow program and the winner's address from the bounty record. Every payout receipt on /fund records the guard verdict and the commit it ran.
+
+Done: the escrow decoder (all six instructions), payout records in the policy, G6 (a release pays only the recorded payee, at most the recorded reward) and G7 (no other escrow instruction), tested on the program's 4 mainnet transactions. Left: apply `integrations/x402-sign.md` to the keeper's release path in leansvm, record the verdict on /fund, and the x402 rail (Token-2022 `TransferChecked` under a delegate, rejected today as `token2022_unsupported`).
 
 Launchpad and staking follow the same pattern: creator agents and reward claim agents get policies scoped to the launch-pool and staking programs.
 

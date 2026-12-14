@@ -76,6 +76,16 @@ def getMap (j : Json) (f : String) (val : Json → Except String α) : Except St
       pure (key, ← val v)
   | _ => throw s!"{f} must be an object"
 
+def parsePayout (j : Json) : Except String Payout := do
+  let d ← (j.getObjValD "escrowData").getStr?
+  pure {
+    escrow := ← getKey (j.getObjValD "escrow")
+    payTo := ← getKey (j.getObjValD "payTo")
+    payToAccount := ← getKey (j.getObjValD "payToAccount")
+    amount := ← getNat (j.getObjValD "amount")
+    escrowData := ← match b64decode d with | some b => pure b | none => throw "escrowData: bad base64"
+  }
+
 def parsePolicy (j : Json) : Except String Policy := do
   pure {
     agent := ← getKey (j.getObjValD "agent")
@@ -85,6 +95,9 @@ def parsePolicy (j : Json) : Except String Policy := do
     tokenAccounts := ← getMap j "tokenAccounts" getKey
     destinations := ← getKeys j "destinations"
     maxCuPrice := ← getNat (j.getObjValD "maxCuPrice")
+    payouts := ← match j.getObjValD "payouts" with
+      | .null => pure []
+      | v => do (← v.getArr?).toList.mapM parsePayout
   }
 
 def reasonStr (r : Reason) : String :=
@@ -99,7 +112,7 @@ def reasonStr (r : Reason) : String :=
   | .token2022Unsupported => "token2022_unsupported"
   | .forbiddenInstruction => "forbidden_instruction" | .cuPriceTooHigh => "cu_price_too_high"
   | .duplicateComputeBudget => "duplicate_compute_budget"
-  | .overSpend => "over_spend"
+  | .overSpend => "over_spend" | .payoutMismatch => "payout_mismatch"
 
 def report (p : Policy) (b : Bytes) : Json × UInt32 :=
   let v := check p b

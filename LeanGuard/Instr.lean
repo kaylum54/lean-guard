@@ -11,18 +11,33 @@ def token2022Program : Pubkey :=
   [6,221,246,225,238,117,143,222,24,66,93,188,228,108,205,218,182,26,252,77,131,185,13,39,254,189,249,40,216,161,139,252]
 def computeBudgetProgram : Pubkey :=
   [3,6,70,111,229,33,23,50,255,236,173,186,114,195,155,231,188,140,229,187,197,247,18,107,44,67,155,58,64,0,0,0]
+/-- Lean Directory's bounty escrow on mainnet, VgcGtHzPR83hQ9Fq1BL3zDtq9M5SXoMEhhtBgnuTbRA
+(source: leansvm programs/bounty-escrow/src/lib.rs). The decoder below is for this program's layout only. -/
+def escrowProgram : Pubkey :=
+  [7,89,12,57,169,149,116,159,148,205,28,100,150,75,216,94,1,43,56,107,90,147,132,217,157,32,40,204,178,175,8,113]
 
 /-- Programs with a decoder. Any other program id has no decoder, so any
 instruction to it is rejected (fail closed). -/
 inductive Kind where
-  | system | token | computeBudget
+  | system | token | computeBudget | escrow
   deriving DecidableEq, Repr
 
 def kindOf (prog : Pubkey) : Option Kind :=
   if prog = systemProgram then some .system
   else if prog = tokenProgram ∨ prog = token2022Program then some .token
   else if prog = computeBudgetProgram then some .computeBudget
+  else if prog = escrowProgram then some .escrow
   else none
+
+/-- The escrow program's six instructions (first data byte is the tag, `process_instruction`). -/
+inductive EscOp where
+  | openEscrow (args : Bytes)                                   -- tag 0, 284 bytes of arguments
+  | commit (hash : Pubkey)                                      -- tag 1
+  | release (proofHash payout salt : Pubkey) (proof pv : Bytes) -- tag 2, the payout
+  | withdraw                                                    -- tag 3, refund / sweep to the authority
+  | closeCommitment                                             -- tag 4
+  | rotateAttestor (attestor : Pubkey)                          -- tag 5
+  deriving DecidableEq, Repr
 
 /-- Decoded instructions. Token and Token-2022 share these layouts. -/
 inductive Op where
@@ -36,6 +51,7 @@ inductive Op where
   | tokBurn (amount : Nat)
   | cuLimit (units : Nat)
   | cuPrice (microLamports : Nat)
+  | esc (e : EscOp)
   deriving DecidableEq, Repr
 
 /-- Require that nothing is left over. -/
@@ -65,15 +81,35 @@ def decodeComputeBudget : Bytes → Option Op
   | 3 :: r => do let (p, r) ← readLE 8 r; done (.cuPrice p) r
   | _ => none
 
+/-- Exact layouts from the escrow's `process_instruction`. Stricter than the program, which ignores bytes after
+the tag of withdraw and close_commitment and reads release's public values as the rest (it needs 105). -/
+def decodeEsc : Bytes → Option EscOp
+  | 0 :: r => do let (a, r) ← takeN 284 r; done (.openEscrow a) r
+  | 1 :: r => do let (h, r) ← takeN 32 r; done (.commit h) r
+  | 2 :: r => do
+    let (ph, r) ← takeN 32 r
+    let (pay, r) ← takeN 32 r
+    let (salt, r) ← takeN 32 r
+    let (n, r) ← readLE 4 r
+    let (proof, r) ← takeN n r
+    let (pv, r) ← takeN 105 r
+    done (.release ph pay salt proof pv) r
+  | [3] => some .withdraw
+  | [4] => some .closeCommitment
+  | 5 :: r => do let (k, r) ← takeN 32 r; done (.rotateAttestor k) r
+  | _ => none
+
 def decodeOp : Kind → Bytes → Option Op
   | .system, d => decodeSystem d
   | .token, d => decodeToken d
   | .computeBudget, d => decodeComputeBudget d
+  | .escrow, d => (decodeEsc d).map .esc
 
 /-- Which program kind an op belongs to. -/
 def Op.kind : Op → Kind
   | .sysTransfer _ => .system
   | .cuLimit _ | .cuPrice _ => .computeBudget
+  | .esc _ => .escrow
   | _ => .token
 
 /-- Wire encoding of an op (the inverse of `decodeOp`). -/
@@ -89,6 +125,12 @@ def encodeOp : Op → Bytes
   | .tokBurn a => 8 :: encLE 8 a
   | .cuLimit u => 2 :: encLE 4 u
   | .cuPrice p => 3 :: encLE 8 p
+  | .esc (.openEscrow a) => 0 :: a
+  | .esc (.commit h) => 1 :: h
+  | .esc (.release ph pay salt pr pv) => 2 :: (ph ++ (pay ++ (salt ++ (encLE 4 pr.length ++ (pr ++ pv)))))
+  | .esc .withdraw => [3]
+  | .esc .closeCommitment => [4]
+  | .esc (.rotateAttestor k) => 5 :: k
 
 /-- Field ranges an op must respect to have a wire encoding (u64, u8, u32, 32-byte keys). -/
 def Op.WellFormed : Op → Prop
@@ -97,5 +139,10 @@ def Op.WellFormed : Op → Prop
   | .tokSetAuthority t k => t < 2 ^ 8 ∧ ∀ key, k = some key → key.length = 32
   | .tokClose => True
   | .cuLimit u => u < 2 ^ 32
+  | .esc (.openEscrow a) => a.length = 284
+  | .esc (.commit h) | .esc (.rotateAttestor h) => h.length = 32
+  | .esc (.release ph pay salt pr pv) =>
+    ph.length = 32 ∧ pay.length = 32 ∧ salt.length = 32 ∧ pr.length < 2 ^ 32 ∧ pv.length = 105
+  | .esc .withdraw | .esc .closeCommitment => True
 
 end LeanGuard

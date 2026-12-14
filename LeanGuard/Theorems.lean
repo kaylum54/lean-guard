@@ -13,11 +13,47 @@ def Allowed (p : Policy) : Op → List Pubkey → Prop
       ∃ s mint d, accts = [s, mint, d, p.agent] ∧ (s, mint) ∈ p.tokenAccounts ∧ d ∈ p.destinations
   | .cuLimit _, accts => accts = []
   | .cuPrice n, accts => accts = [] ∧ n ≤ p.maxCuPrice
+  | .esc (.release _ payout _ _ _), accts =>
+      ∃ r ∈ p.payouts, ∃ c k v mint ver amt,
+        accts = [r.escrow, c, k, v, mint, r.payToAccount, token2022Program, ver] ∧ payout = r.payTo ∧
+        escrowVaultAmount r.escrowData = some (v, amt) ∧ amt ≤ r.amount
   | _, _ => False
+
+theorem releaseOk_iff (r : Payout) (payout : Pubkey) (accts : List Pubkey) :
+    releaseOk r payout accts = true ↔ ∃ c k v mint ver amt,
+      accts = [r.escrow, c, k, v, mint, r.payToAccount, token2022Program, ver] ∧ payout = r.payTo ∧
+      escrowVaultAmount r.escrowData = some (v, amt) ∧ amt ≤ r.amount := by
+  unfold releaseOk
+  split
+  · rename_i e c k v mint t tp ver
+    split
+    · rename_i v' amt he
+      simp only [decide_eq_true_eq, List.cons.injEq, and_true]
+      constructor
+      · rintro ⟨rfl, rfl, rfl, rfl, rfl, h⟩
+        exact ⟨c, k, v', mint, ver, amt, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, he, h⟩
+      · rintro ⟨c', k', v'', mint', ver', amt', ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, he', h⟩
+        rw [he] at he'
+        cases he'
+        exact ⟨rfl, rfl, rfl, rfl, rfl, h⟩
+    · rename_i he
+      simp only [Bool.false_eq_true, false_iff, not_exists, not_and]
+      intro c' k' v'' mint' ver' amt' _ _ he'
+      simp [he'] at he
+  · rename_i hne
+    simp only [Bool.false_eq_true, false_iff, not_exists, not_and]
+    intro c k v mint ver amt ha
+    exact absurd ha (hne _ _ _ _ _ _ _ _)
 
 theorem ruleCheck_none_iff (p : Policy) (op : Op) (accts : List Pubkey) :
     ruleCheck p op accts = none ↔ Allowed p op accts := by
-  cases op <;> unfold ruleCheck <;> (repeat' split) <;> simp_all [Allowed, Op.forbidden] <;> exact ⟨_, _, _, ⟨rfl, rfl, rfl⟩, by assumption, by assumption⟩
+  cases op with
+  | esc e =>
+    cases e <;> unfold ruleCheck <;> (repeat' split) <;>
+      simp_all [Allowed, Op.forbidden, List.any_eq_true, releaseOk_iff] <;> assumption
+  | _ =>
+    unfold ruleCheck <;> (repeat' split) <;> simp_all [Allowed, Op.forbidden] <;>
+      exact ⟨_, _, _, ⟨rfl, rfl, rfl⟩, by assumption, by assumption⟩
 
 
 theorem ixCheck_none_iff (p : Policy) (m : Msg) (ix : CIx) :
@@ -119,7 +155,7 @@ theorem G3_no_authority_ops {p : Policy} {b : Bytes} (h : check p b = .accept) :
   obtain ⟨op', hop', hal⟩ := (hix ix hx).2.2.2
   rw [hop] at hop'
   cases hop'
-  cases op <;> simp_all [Allowed, Op.forbidden]
+  cases op <;> (try cases ‹EscOp›) <;> simp_all [Allowed, Op.forbidden]
 
 /-! ## G4 fail closed -/
 
@@ -191,6 +227,12 @@ theorem G4_structure {p : Policy} {b : Bytes} (h : check p b = .accept) :
 theorem readLE_encLE_nil (w n : Nat) (h : n < 256 ^ w) : readLE w (encLE w n) = some (n, []) := by
   simpa using readLE_encLE w n [] h
 
+theorem takeN_len {k r : Bytes} {w : Nat} (h : k.length = w) : takeN w (k ++ r) = some (k, r) := by
+  subst h; exact takeN_append k r
+
+theorem takeN_self {k : Bytes} {w : Nat} (h : k.length = w) : takeN w k = some (k, []) := by
+  simpa using takeN_len (r := []) h
+
 /-- G5: for every op kind, decoding the encoding gives the op back. -/
 theorem G5_roundtrip (op : Op) (h : op.WellFormed) : decodeOp op.kind (encodeOp op) = some op := by
   cases op with
@@ -205,9 +247,55 @@ theorem G5_roundtrip (op : Op) (h : op.WellFormed) : decodeOp op.kind (encodeOp 
       have := takeN_append key []
       rw [hk] at this
       simp_all [Op.kind, encodeOp, decodeOp, decodeToken, decodeOptKey, done, readLE_encLE]
+  | esc e =>
+    cases e with
+    | release ph pay salt pr pv =>
+      obtain ⟨h1, h2, h3, h4, h5⟩ := h
+      have h4' : pr.length < 256 ^ 4 := by simpa using h4
+      simp [Op.kind, encodeOp, decodeOp, decodeEsc, done, takeN_len h1, takeN_len h2, takeN_len h3,
+        readLE_encLE 4 _ _ h4', takeN_append, takeN_self h5]
+    | _ =>
+      simp_all [Op.WellFormed, Op.kind, encodeOp, decodeOp, decodeEsc, done, takeN_self]
   | _ =>
     simp_all [Op.WellFormed, Op.kind, encodeOp, decodeOp, decodeToken, decodeSystem,
       decodeComputeBudget, done, readLE_encLE, readLE_encLE_nil]
+
+/-! ## G6 / G7 escrow payouts -/
+
+/-- G6: every escrow release in an accepted transaction matches a recorded payout `r`: it names `r.escrow`, pays
+the payout wallet `r.payTo` (release data) into `r.payToAccount` through Token-2022, and the escrow data recorded
+with `r` has this release's vault and a reward of at most `r.amount`. The escrow pays the reward in its own data
+(core `release`: `amount: f.e.amount`); that the recorded data is the chain's is assumed, not proved. -/
+theorem G6_escrow_payout {p : Policy} {b : Bytes} (h : check p b = .accept) :
+    ∃ m, decodeTx b = .ok m ∧ ∀ ix ∈ m.ixs, ∀ ph payout salt pr pv,
+      opOf m ix = some (.esc (.release ph payout salt pr pv)) →
+      ∃ r ∈ p.payouts, payout = r.payTo ∧ ∃ c k v mint ver amt,
+        acctsOf m ix = [r.escrow, c, k, v, mint, r.payToAccount, token2022Program, ver] ∧
+        escrowVaultAmount r.escrowData = some (v, amt) ∧ amt ≤ r.amount := by
+  obtain ⟨m, hd, -, -, -, hix, -⟩ := accept_facts h
+  refine ⟨m, hd, fun ix hx ph payout salt pr pv hop => ?_⟩
+  obtain ⟨op, hop', hal⟩ := (hix ix hx).2.2.2
+  rw [hop] at hop'
+  cases hop'
+  obtain ⟨r, hr, c, k, v, mint, ver, amt, ha, hp, he, hle⟩ := hal
+  exact ⟨r, hr, hp, c, k, v, mint, ver, amt, ha, he, hle⟩
+
+theorem kindOf_escrow : kindOf escrowProgram = some .escrow := by decide
+
+/-- G7: in an accepted transaction every instruction to the escrow program decodes as a release: no open,
+commit, withdraw (refund or sweep), close_commitment or rotate_attestor, and no undecodable escrow data. -/
+theorem G7_escrow_release_only {p : Policy} {b : Bytes} (h : check p b = .accept) :
+    ∃ m, decodeTx b = .ok m ∧ ∀ ix ∈ m.ixs, progOf m ix = escrowProgram →
+      ∃ ph payout salt pr pv, opOf m ix = some (.esc (.release ph payout salt pr pv)) := by
+  obtain ⟨m, hd, -, -, -, hix, -⟩ := accept_facts h
+  refine ⟨m, hd, fun ix hx hp => ?_⟩
+  obtain ⟨op, hop, hal⟩ := (hix ix hx).2.2.2
+  have : ∃ e, op = .esc e := by
+    simp only [opOf, hp, kindOf_escrow, Option.bind_some, decodeOp, Option.map_eq_some_iff] at hop
+    obtain ⟨e, -, rfl⟩ := hop
+    exact ⟨e, rfl⟩
+  obtain ⟨e, rfl⟩ := this
+  cases e <;> simp_all [Allowed]
 
 /-! ## Non-vacuity: the checker is not reject-all -/
 

@@ -16,6 +16,18 @@ inductive Asset where
   | token (mint : Pubkey)
   deriving DecidableEq, Repr
 
+/-- One recorded escrow payout (the bounty's record): which escrow may pay, to whom, at most how much, and the
+escrow account's data as read from chain by the caller (480 bytes; vault at 68, reward amount u64 at 312). -/
+structure Payout where
+  escrow : Pubkey
+  /-- The payout wallet (release data bytes 32..64), and its token account (release account 5). -/
+  payTo : Pubkey
+  payToAccount : Pubkey
+  /-- Most the record allows. The escrow pays the amount fixed in its own data at `open`. -/
+  amount : Nat
+  escrowData : Bytes
+  deriving Repr
+
 structure Policy where
   /-- The agent's key: must be the only signer and the (writable) fee payer. -/
   agent : Pubkey
@@ -31,6 +43,8 @@ structure Policy where
   destinations : List Pubkey
   /-- Max compute-unit price in micro-lamports. -/
   maxCuPrice : Nat
+  /-- Recorded escrow payouts (G6). Without one, no escrow instruction is accepted. -/
+  payouts : List Payout := []
   deriving Repr
 
 def Policy.cap (p : Policy) : Asset → Nat
@@ -51,6 +65,22 @@ def opOf (m : Msg) (ix : CIx) : Option Op := (kindOf (progOf m ix)).bind (decode
 def Op.forbidden : Op → Bool
   | .tokTransfer _ | .tokApprove _ | .tokApproveChecked _ _ | .tokSetAuthority _ _
   | .tokClose | .tokBurn _ => true
+  | .esc (.release _ _ _ _ _) => false
+  | .esc _ => true -- open, commit, withdraw, close_commitment, rotate_attestor (G7)
+  | _ => false
+
+/-- Vault and reward amount from an escrow account's data, if it has the escrow length. -/
+def escrowVaultAmount (d : Bytes) : Option (Pubkey × Nat) :=
+  if d.length = 480 then some ((d.drop 68).take 32, decLE ((d.drop 312).take 8)) else none
+
+/-- A release's accounts [escrow, commitment, committer, vault, mint, payout token account, token program,
+verifier] and payout wallet match record `r`, and the recorded escrow's reward is at most `r.amount`. -/
+def releaseOk (r : Payout) (payout : Pubkey) : List Pubkey → Bool
+  | [e, _, _, v, _, t, tp, _] =>
+    match escrowVaultAmount r.escrowData with
+    | some (v', amt) => decide (e = r.escrow ∧ payout = r.payTo ∧ t = r.payToAccount ∧
+        tp = token2022Program ∧ v' = v ∧ amt ≤ r.amount)
+    | none => false
   | _ => false
 
 /-- Per-instruction rules on the resolved account list. Exact account counts:
@@ -65,6 +95,8 @@ def ruleCheck (p : Policy) : Op → List Pubkey → Option Reason
     else if d ∉ p.destinations then some .destinationNotAllowed else none
   | .cuLimit _, [] => none
   | .cuPrice n, [] => if n > p.maxCuPrice then some .cuPriceTooHigh else none
+  | .esc (.release _ payout _ _ _), accts =>
+    if p.payouts.any (releaseOk · payout accts) then none else some .payoutMismatch
   | op, _ => if op.forbidden then some .forbiddenInstruction else some .badAccounts
 
 def ixCheck (p : Policy) (m : Msg) (ix : CIx) : Option Reason :=

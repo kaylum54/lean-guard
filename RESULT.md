@@ -1,4 +1,38 @@
-# Result: Lean Guard v0 (14 Dec 2026)
+# Result: Lean Guard (14 Dec 2026)
+
+## Escrow payouts (G6, G7)
+
+Lean Guard now decodes Lean Directory's bounty escrow (`VgcGtHzPR83hQ9Fq1BL3zDtq9M5SXoMEhhtBgnuTbRA`, from `programs/bounty-escrow/src/lib.rs` in leansvm) and accepts its `release` only when it matches a recorded payout. Every figure below was printed by the command named, on the final commit.
+
+| Check | Command | Output |
+|---|---|---|
+| Lean build | `wsl -d Ubuntu -- bash scripts/build.sh` after `lake clean` | `Build completed successfully (30 jobs)`, 20.6 s wall; `LeanGuard.Theorems` 4.1 s, `LeanGuard.EscrowControls` 1.1 s |
+| Hygiene + axioms | `wsl -d Ubuntu -- bash scripts/hygiene.sh` | no forbidden tokens; 32 census lines (16 theorems from Theorems.lean, 9 generated controls, 7 escrow controls), each on at most `propext`, `Classical.choice`, `Quot.sound` |
+| Node tests | `npm test` | `tests 12`, `pass 12`, `fail 0` |
+| Escrow on real mainnet bytes | `test/escrow.test.ts` | `escrow: 29 cases (2 accepted, 27 rejected), real txs 4, mismatches 0` |
+| Random differential | `test/differential.test.ts` | `1000 txs ... all fields equal`; `300 prefixes, all rejected`; `200 random amounts match` |
+| Real mainnet differential | `test/real.test.ts` | 213 legacy and 211 v0 field-equal; 124 lookups and 452 v1 rejected as designed; `mismatches 0` |
+| CLI exit codes | `wsl -d Ubuntu -- bash scripts/cli-smoke.sh` | exit 0, 1, 2, 2 as before |
+| Line counts | `bash scripts/loc.sh` | checker 433 non-blank lines; proofs 287; controls 137 (generated plus escrow); CLI glue 169; TS harness 130 |
+
+The escrow program has 4 mainnet transactions (`scripts/fetch-escrow-txs.ts`, read-only, `getSignaturesForAddress` then `getTransaction` with `maxSupportedTransactionVersion: 1`):
+
+| Signature | What | Verdict |
+|---|---|---|
+| `4g3BYBzrNPjEsQZVoRnvEuSjMX2dYvATsETLWQtSio9nzjoC7V3tXpyHHSVpdygRPKAd3YXAx8f3sNon6SYWD2AH` | release, b-rehearsal, 1 $LDR to `3f9MsMv3…`, signed by the keeper `68EWJZxq…` | accept with its record (escrow `C8zpAU3b…`, ATA `8YfCBBz1…`, amount 1000000, escrow data read from chain) |
+| `2ms2oRP5PrPH8RiQXdjYhmnp84DVwoU1gz1dhcw9eJAJ1KRWzpJco6k1nBMVPu4Bevc9CtnuNXNyP5ZPnvusWLsc` | commit, signed by the attestor | reject `forbidden_instruction` (G7) |
+| `4uCQigw47eaMQvNmJnzQhtz6jnmdt8UnStS8GAJRyH3NyKcnWdLsZcxeugYvTw4Fj98TPQqEpPDCQucs7PL6ECk9` | open, signed by the fund wallet | reject `unknown_instruction` (its System `CreateAccountWithSeed` comes first) |
+| `656hacub325gEB5MBab5Etv4pmS6w2LMayWqbLpW48ePrn31JLvaNytzhEzggqpQmoHNpiEY8aCUVhWwtwvxD5gr` | program deploy, two signers | reject `header` |
+
+Mutated copies of the release, all rejected with the expected reason: the record's payee changed, the payee in the release data changed, the payout token account, the escrow and the token program swapped, the reward one over the record (record lowered, and escrow data raised), escrow data of the wrong length or with another vault, no record, one account more, data one byte short and one byte long, an extra `withdraw`, `withdraw` with a trailing byte, `close_commitment`, `rotate_attestor`, `commit`, `open` and an unknown tag, the instruction sent to another program (allowlisted or not), the escrow program not allowlisted, and another signer. Two cases accept: the real bytes and the same bytes re-encoded.
+
+Negative controls that bite: four one-line mutations of the checker, each run through `lake build LeanGuard.Theorems LeanGuard.EscrowControls` and restored (PROOFS.md lists them). Each failed the build at the theorem named there.
+
+What the signing side looks like: the x402 signing page in leansvm does not build escrow payouts. The release is signed by the keeper key in `packages/x402-payout/src/escrow-flow.mjs`. `integrations/x402-sign.md` has the 10-line change for that path. It is not applied, so today's payouts are not yet guarded.
+
+## v0 (9b91a2e)
+
+The rest of this file is the v0 result as recorded then; its counts are from that commit.
 
 ## What works
 

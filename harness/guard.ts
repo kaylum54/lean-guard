@@ -13,6 +13,8 @@ export type Policy = {
   tokenAccounts?: Record<string, string>; // registered source token account -> mint
   destinations: string[];
   maxCuPrice: string | number;
+  // Recorded escrow payouts (G6); escrowData is the escrow account's data (base64) read from chain.
+  payouts?: { escrow: string; payTo: string; payToAccount: string; amount: string | number; escrowData: string }[];
 };
 
 export type Verdict = {

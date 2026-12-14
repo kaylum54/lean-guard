@@ -22,3 +22,13 @@ open LeanGuard
 #print axioms LeanGuard.Controls.g4_lookups_tail
 #print axioms LeanGuard.Controls.g4_noncanonical_compact
 #print axioms LeanGuard.Controls.g4_trailing_byte
+#print axioms G6_escrow_payout
+#print axioms G7_escrow_release_only
+#print axioms releaseOk_iff
+#print axioms LeanGuard.EscrowControls.release_accepted
+#print axioms LeanGuard.EscrowControls.recipient_swapped
+#print axioms LeanGuard.EscrowControls.token_account_swapped
+#print axioms LeanGuard.EscrowControls.amount_plus_one
+#print axioms LeanGuard.EscrowControls.extra_withdraw
+#print axioms LeanGuard.EscrowControls.extra_rotate
+#print axioms LeanGuard.EscrowControls.other_program

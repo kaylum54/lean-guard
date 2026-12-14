@@ -25,6 +25,7 @@ inductive Reason where
   | cuPriceTooHigh
   | duplicateComputeBudget -- more than one SetComputeUnitLimit or SetComputeUnitPrice
   | overSpend            -- G2 (SOL includes the worst-case fee)
+  | payoutMismatch       -- G6: escrow release not matching a recorded payout (escrow, payee, amount)
   deriving DecidableEq, Repr
 
 structure Header where

@@ -2,7 +2,7 @@
 
 A transaction checker for AI agents on Solana, written and proved in Lean 4. An agent wallet signs a transaction only if the checker accepts its exact bytes. The proofs state what an accepted transaction can contain.
 
-Scope of v0: Lean-proved acceptance properties for a small, documented transaction subset. It is a per-transaction checker for direct transfers. It does not cover swaps or any other program, and it gives no session or daily budget.
+Scope: Lean-proved acceptance properties for a small, documented transaction subset. It is a per-transaction checker for direct transfers and for one more program, Lean Directory's bounty escrow on mainnet (`VgcGtHzPR83hQ9Fq1BL3zDtq9M5SXoMEhhtBgnuTbRA`), whose `release` it accepts only when it matches a recorded payout. It does not cover swaps or any other program, and it gives no session or daily budget.
 
 ## What v0 accepts
 
@@ -14,7 +14,8 @@ A transaction is accepted only if all of these hold:
 - Every top-level instruction calls an allowlisted program and decodes to one of:
   - System `Transfer` from the agent to an allowlisted address;
   - SPL Token (classic program) `TransferChecked` with the agent as authority, from a registered (source token account, mint) pair, to an allowlisted token account;
-  - Compute Budget `SetComputeUnitLimit` and `SetComputeUnitPrice` (price at most the policy max, each at most once).
+  - Compute Budget `SetComputeUnitLimit` and `SetComputeUnitPrice` (price at most the policy max, each at most once);
+  - Bounty escrow `release` (tag 2, exactly 8 accounts, exact data length) that matches a recorded payout: the recorded escrow, the recorded payout wallet in the release data, the recorded payout token account, Token-2022 as the token program, and recorded escrow data whose vault is this release's and whose reward is at most the recorded amount (G6). Every other escrow instruction is rejected: `open`, `commit`, `withdraw`, `close_commitment`, `rotate_attestor` (G7).
 - Exact account lists (no multisig signer lists, no extra accounts) and exact data lengths.
 - SOL transferred plus the worst-case fee (5000 lamports per signature plus `ceil(price × limit / 10⁶)`, with a 200k CU per instruction over-estimate when no limit is set) is within the SOL cap. Per mint, the `TransferChecked` total is within that mint's cap. A mint with no cap has cap 0.
 
@@ -58,9 +59,13 @@ Output: `{"verdict","reason","program_ids","spends","max_fee_lamports"}`. Policy
   "tokenCaps": { "<mint>": "5000000" },
   "tokenAccounts": { "<agent token account>": "<its mint>" },
   "destinations": ["<wallet or token account>"],
-  "maxCuPrice": "50000"
+  "maxCuPrice": "50000",
+  "payouts": [{ "escrow": "<escrow account>", "payTo": "<winner wallet>", "payToAccount": "<winner's Token-2022 ATA>",
+                "amount": "1000000", "escrowData": "<escrow account data, base64, read from chain>" }]
 }
 ```
+
+`payouts` is optional. Without it no escrow instruction is accepted.
 
 `examples/policy.json` is a generated sample with random addresses.
 
@@ -68,6 +73,12 @@ Agent side:
 
 - `harness/wallet.ts`: `guardedSign(tx, keyPair, policy)` copies the message bytes, checks them with the binary and signs that same copy. It refuses a key other than the policy agent, a non-accept verdict, and a guard error.
 - `harness/mcp.ts`: stdio MCP server with one tool, `check_transaction({transaction, policy?})`. It never signs and holds no keys.
+
+## Escrow payouts (v3, partly done)
+
+Lean Directory pays bounty winners through its escrow program. A payout is a `release` transaction: Compute Budget `SetComputeUnitLimit` plus the escrow `release`, signed by the keeper key (`packages/x402-payout/src/escrow-flow.mjs` in leansvm). The escrow then pays its own reward by CPI. The decoder in `LeanGuard/Instr.lean` reads all six escrow instructions from the program's source (`programs/bounty-escrow/src/lib.rs`). `test/escrow.test.ts` runs all 4 mainnet transactions of the program and 25 mutated copies through the binary: the one real payout, [4g3BYBzr…](https://solscan.io/tx/4g3BYBzrNPjEsQZVoRnvEuSjMX2dYvATsETLWQtSio9nzjoC7V3tXpyHHSVpdygRPKAd3YXAx8f3sNon6SYWD2AH), is accepted with its record, and every mutation is rejected.
+
+Not wired in yet. `integrations/x402-sign.md` has the change the keeper's release path needs (run `lean-guard` on the unsigned bytes, refuse on anything but accept, sign those bytes). Until it is applied, the payouts are not guarded. The x402 signing page builds the fund wallet's x402-rail steps, not escrow payouts.
 
 ## Threat model
 
@@ -80,6 +91,8 @@ Assumptions outside the proof:
 - The Lean compiler, the C toolchain and the runtime execute the checker as written.
 - The decoder matches Solana's wire format. This is tested, not proved.
 - The System and SPL Token programs behave as their instruction layouts say. The cap bounds decoded amounts; it does not model execution.
+- The escrow program pays a release as its source says: its reward (fixed at `open`) to the release's payout wallet's ATA, and only when the revealed payout hashes to the commitment. The escrow data in a payout record is the chain's; the caller reads it.
+- The payout record (winner, amount) is right. The guard enforces the record; it does not check how it was made.
 - Existing token delegates, Token-2022 permanent delegates and other authority granted before the agent signs are outside the guard.
 
 ## Limits
@@ -101,10 +114,12 @@ LeanGuard/Bytes.lean      little-endian ints, compact-u16, fixed reads
 LeanGuard/Instr.lean      program ids, op decoder and encoder
 LeanGuard/Message.lean    message model and wire decoder
 LeanGuard/Policy.lean     policy, rules, fee bound, check
-LeanGuard/Theorems.lean   G1-G5 and non-vacuity
+LeanGuard/Theorems.lean   G1-G7 and non-vacuity
 LeanGuard/Controls.lean   kernel-checked verdicts on kit-built messages (generated)
+LeanGuard/EscrowControls.lean  kernel-checked escrow release verdicts and mutations (hand-written)
 Main.lean                 CLI (unproved glue)
 harness/                  guard client, guardedSign, MCP server
-test/                     policy, differential, real-mainnet, harness tests
+test/                     policy, differential, real-mainnet, escrow, harness tests
+integrations/             changes other repos need to call the guard (not applied)
 demo/                     LiteSVM demo and its log
 ```
