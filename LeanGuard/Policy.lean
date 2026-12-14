@@ -1,13 +1,15 @@
 import LeanGuard.Instr
 import LeanGuard.Message
+import LeanGuard.Sha256
 
 /-! The policy and the checker `check : Policy → Bytes → Verdict`.
 
-v0 accepts a closed set of effects only (after the Sol / Astra spec reviews):
-System `Transfer`, classic SPL Token `TransferChecked` from a registered (source, mint) pair,
-and Compute Budget `SetComputeUnitLimit` / `SetComputeUnitPrice`. Every other decoded op
-(unchecked Transfer, Burn, Approve, ApproveChecked, SetAuthority, CloseAccount) and every
-Token-2022 instruction is rejected. -/
+It accepts a closed set of effects only: System `Transfer`; SPL Token or Token-2022 `TransferChecked` from a
+registered (source, mint) pair; Compute Budget `SetComputeUnitLimit` / `SetComputeUnitPrice`; Memo signed by the agent
+only; and, each only as an exact recorded intent, Token or Token-2022 `BurnChecked`, associated token account
+`CreateIdempotent`, and the bounty escrow's `release` and `commit`. Every other decoded op (unchecked Transfer, unchecked
+Burn, Approve, ApproveChecked, SetAuthority, CloseAccount; escrow open, withdraw, close_commitment, rotate_attestor) and
+every instruction without a decoder is rejected. -/
 
 namespace LeanGuard
 
@@ -28,6 +30,31 @@ structure Payout where
   escrowData : Bytes
   deriving Repr
 
+/-- One recorded burn: exactly `amount` of `mint` from `account`, the agent as authority (owner or delegate). -/
+structure Burn where
+  account : Pubkey
+  mint : Pubkey
+  amount : Nat
+  deriving Repr
+
+/-- One recorded associated token account the agent may create (and pay rent for): `ata` of `owner` for `mint`.
+That `ata` is the derived address is the caller's (the ATA program checks it and fails otherwise). -/
+structure Ata where
+  ata : Pubkey
+  owner : Pubkey
+  mint : Pubkey
+  deriving Repr
+
+/-- One recorded escrow commit: the commitment must be `sha256(proofHash ‖ payTo ‖ salt)` for escrow `escrow`, whose data
+(as read from chain by the caller) gives the bond the commit locks. -/
+structure Commit where
+  escrow : Pubkey
+  payTo : Pubkey
+  proofHash : Bytes
+  salt : Bytes
+  escrowData : Bytes
+  deriving Repr
+
 structure Policy where
   /-- The agent's key: must be the only signer and the (writable) fee payer. -/
   agent : Pubkey
@@ -45,7 +72,19 @@ structure Policy where
   maxCuPrice : Nat
   /-- Recorded escrow payouts (G6). Without one, no escrow instruction is accepted. -/
   payouts : List Payout := []
+  /-- A fee payer other than the agent (an x402 facilitator, a sponsor): it signs first and pays the fee; the agent
+  signs second. `none`: the agent is the only signer and the fee payer. -/
+  feePayer : Option Pubkey := none
+  burns : List Burn := []
+  atas : List Ata := []
+  commits : List Commit := []
   deriving Repr
+
+/-- The transaction's signers in order: the fee payer, then the agent (or the agent alone). -/
+def Policy.signers (p : Policy) : List Pubkey :=
+  match p.feePayer with
+  | none => [p.agent]
+  | some f => [f, p.agent]
 
 def Policy.cap (p : Policy) : Asset → Nat
   | .sol => p.solCap
@@ -65,13 +104,30 @@ def opOf (m : Msg) (ix : CIx) : Option Op := (kindOf (progOf m ix)).bind (decode
 def Op.forbidden : Op → Bool
   | .tokTransfer _ | .tokApprove _ | .tokApproveChecked _ _ | .tokSetAuthority _ _
   | .tokClose | .tokBurn _ => true
-  | .esc (.release _ _ _ _ _) => false
-  | .esc _ => true -- open, commit, withdraw, close_commitment, rotate_attestor (G7)
+  | .esc (.release _ _ _ _ _) | .esc (.commit _) => false
+  | .esc _ => true -- open, withdraw, close_commitment, rotate_attestor (G7)
   | _ => false
 
 /-- Vault and reward amount from an escrow account's data, if it has the escrow length. -/
 def escrowVaultAmount (d : Bytes) : Option (Pubkey × Nat) :=
   if d.length = 480 then some ((d.drop 68).take 32, decLE ((d.drop 312).take 8)) else none
+
+/-- The bond an escrow's commit locks (u64 at 336), if the data has the escrow length. -/
+def escrowBond (d : Bytes) : Option Nat :=
+  if d.length = 480 then some (decLE ((d.drop 336).take 8)) else none
+
+/-- Rent bound of an associated token account: (128 + 170) × 6960 lamports, a Token-2022 account with the
+ImmutableOwner extension the ATA program adds. A mint whose extensions need a larger account is outside this bound. -/
+def ataRent : Nat := 2074080
+/-- Rent of the escrow's 130-byte commitment account: (128 + 130) × 6960 lamports. -/
+def commitRent : Nat := 1795680
+
+/-- A commit's commitment hash and escrow match record `c`, whose escrow data gives a bond. -/
+def commitOk (c : Commit) (h e : Pubkey) : Bool :=
+  decide (e = c.escrow ∧ h = sha256 (c.proofHash ++ c.payTo ++ c.salt)) && (escrowBond c.escrowData).isSome
+
+def burnOk (a : Nat) (acct mint : Pubkey) (x : Burn) : Bool := decide (x.account = acct ∧ x.mint = mint ∧ x.amount = a)
+def ataOk (ata owner mint : Pubkey) (x : Ata) : Bool := decide (x.ata = ata ∧ x.owner = owner ∧ x.mint = mint)
 
 /-- A release's accounts [escrow, commitment, committer, vault, mint, payout token account, token program,
 verifier] and payout wallet match record `r`, and the recorded escrow's reward is at most `r.amount`. -/
@@ -97,6 +153,18 @@ def ruleCheck (p : Policy) : Op → List Pubkey → Option Reason
   | .cuPrice n, [] => if n > p.maxCuPrice then some .cuPriceTooHigh else none
   | .esc (.release _ payout _ _ _), accts =>
     if p.payouts.any (releaseOk · payout accts) then none else some .payoutMismatch
+  | .esc (.commit h), [k, e, _, s, att] =>
+    if k ≠ p.agent ∨ att ≠ p.agent then some .notAgentAuthority
+    else if s ≠ systemProgram then some .badAccounts
+    else if p.commits.any (commitOk · h e) then none else some .commitMismatch
+  | .tokBurnChecked a _, [acct, mint, auth] =>
+    if auth ≠ p.agent then some .notAgentAuthority
+    else if p.burns.any (burnOk a acct mint) then none else some .burnMismatch
+  | .ataCreateIdempotent, [payer, ata, owner, mint, s, tp] =>
+    if payer ≠ p.agent then some .notAgentAuthority
+    else if s ≠ systemProgram ∨ ¬ (tp = tokenProgram ∨ tp = token2022Program) then some .badAccounts
+    else if p.atas.any (ataOk ata owner mint) then none else some .ataMismatch
+  | .memo _, accts => if accts.all (· = p.agent) then none else some .notAgentAuthority
   | op, _ => if op.forbidden then some .forbiddenInstruction else some .badAccounts
 
 def ixCheck (p : Policy) (m : Msg) (ix : CIx) : Option Reason :=
@@ -105,22 +173,25 @@ def ixCheck (p : Policy) (m : Msg) (ix : CIx) : Option Reason :=
   else if progOf m ix ∉ p.programs then some .programNotAllowed
   else match opOf m ix with
     | none => some .unknownInstruction
-    | some op =>
-      if progOf m ix = token2022Program then some .token2022Unsupported
-      else ruleCheck p op (acctsOf m ix)
+    | some op => ruleCheck p op (acctsOf m ix)
 
-/-- Value moved out of the agent's accounts by one decoded op. -/
-def spendOf : Op → List Pubkey → Option (Asset × Nat)
+/-- Value moved out of (or locked or destroyed from) the agent's accounts by one decoded op: transfers, burns, the
+rent of an account the agent creates, and a commit's bond plus its commitment's rent. -/
+def spendOf (p : Policy) : Op → List Pubkey → Option (Asset × Nat)
   | .sysTransfer n, _ => some (.sol, n)
   | .tokTransferChecked n _, _ :: mint :: _ => some (.token mint, n)
+  | .tokBurnChecked n _, _ :: mint :: _ => some (.token mint, n)
+  | .ataCreateIdempotent, _ => some (.sol, ataRent)
+  | .esc (.commit _), _ :: e :: _ =>
+    some (.sol, commitRent + (((p.commits.find? (·.escrow = e)).bind (escrowBond ·.escrowData)).getD 0))
   | _, _ => none
 
-def spends (m : Msg) : List (Asset × Nat) :=
-  m.ixs.filterMap fun ix => (opOf m ix).bind (spendOf · (acctsOf m ix))
+def spends (p : Policy) (m : Msg) : List (Asset × Nat) :=
+  m.ixs.filterMap fun ix => (opOf m ix).bind (spendOf p · (acctsOf m ix))
 
-/-- Total of asset `a` moved out by the transaction's decoded transfers. -/
-def spent (m : Msg) (a : Asset) : Nat :=
-  (((spends m).filter (·.1 = a)).map (·.2)).sum
+/-- Total of asset `a` moved out by the transaction's decoded effects. -/
+def spent (p : Policy) (m : Msg) (a : Asset) : Nat :=
+  (((spends p m).filter (·.1 = a)).map (·.2)).sum
 
 def ops (m : Msg) : List Op := m.ixs.filterMap (opOf m)
 def cuPriceOf (m : Msg) : Option Nat := (ops m).findSome? fun | .cuPrice n => some n | _ => none
@@ -135,20 +206,24 @@ def feeOf (m : Msg) : Nat :=
   5000 * m.header.numSig + ((cuPriceOf m).getD 0 * limit + 999999) / 1000000
 
 def capsOk (p : Policy) (m : Msg) : Bool :=
-  spent m .sol + feeOf m ≤ p.solCap ∧ (spends m).all fun e => spent m e.1 ≤ p.cap e.1
+  spent p m .sol + feeOf m ≤ p.solCap ∧ (spends p m).all fun e => spent p m e.1 ≤ p.cap e.1
 
-def headerOk (m : Msg) : Prop :=
-  m.header.numSig = 1 ∧ m.header.numROSigned = 0 ∧ 1 + m.header.numROUnsigned ≤ m.keys.length
+/-- Exactly the policy's signers; the fee payer (key 0) writable; only the last signer may be read-only. -/
+def headerOk (p : Policy) (m : Msg) : Bool :=
+  decide (m.header.numSig = p.signers.length ∧ m.header.numROSigned + 1 ≤ p.signers.length ∧
+    p.signers.length + m.header.numROUnsigned ≤ m.keys.length)
 
-instance (m : Msg) : Decidable (headerOk m) := by unfold headerOk; infer_instance
+/-- The first keys are the policy's signers, in order, and distinct. -/
+def signersOk (p : Policy) (m : Msg) : Bool :=
+  decide (m.keys.take p.signers.length = p.signers ∧ p.signers.Nodup)
 
 def cbUnique (m : Msg) : Bool :=
   ((ops m).filter fun | .cuPrice _ => true | _ => false).length ≤ 1 ∧
   ((ops m).filter fun | .cuLimit _ => true | _ => false).length ≤ 1
 
 def checkMsg (p : Policy) (m : Msg) : Verdict :=
-  if ¬ headerOk m then .reject .header
-  else if m.keys.head? ≠ some p.agent then .reject .feePayer
+  if ¬ headerOk p m then .reject .header
+  else if ¬ signersOk p m then .reject .feePayer
   else if ¬ m.keys.Nodup then .reject .duplicateKeys
   else match m.ixs.findSome? (ixCheck p m) with
     | some r => .reject r

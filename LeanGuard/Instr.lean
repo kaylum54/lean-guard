@@ -16,10 +16,17 @@ def computeBudgetProgram : Pubkey :=
 def escrowProgram : Pubkey :=
   [7,89,12,57,169,149,116,159,148,205,28,100,150,75,216,94,1,43,56,107,90,147,132,217,157,32,40,204,178,175,8,113]
 
+/-- The Associated Token Account program, ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL. -/
+def ataProgram : Pubkey :=
+  [140,151,37,143,78,36,137,241,187,61,16,41,20,142,13,131,11,90,19,153,218,255,16,132,4,142,123,216,219,233,248,89]
+/-- The Memo program v2, MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr. -/
+def memoProgram : Pubkey :=
+  [5,74,83,90,153,41,33,6,77,36,232,113,96,218,56,124,124,53,181,221,188,146,187,129,228,31,168,64,65,5,68,141]
+
 /-- Programs with a decoder. Any other program id has no decoder, so any
 instruction to it is rejected (fail closed). -/
 inductive Kind where
-  | system | token | computeBudget | escrow
+  | system | token | computeBudget | escrow | ata | memo
   deriving DecidableEq, Repr
 
 def kindOf (prog : Pubkey) : Option Kind :=
@@ -27,6 +34,8 @@ def kindOf (prog : Pubkey) : Option Kind :=
   else if prog = tokenProgram ∨ prog = token2022Program then some .token
   else if prog = computeBudgetProgram then some .computeBudget
   else if prog = escrowProgram then some .escrow
+  else if prog = ataProgram then some .ata
+  else if prog = memoProgram then some .memo
   else none
 
 /-- The escrow program's six instructions (first data byte is the tag, `process_instruction`). -/
@@ -49,6 +58,9 @@ inductive Op where
   | tokSetAuthority (authType : Nat) (newAuth : Option Pubkey)
   | tokClose
   | tokBurn (amount : Nat)
+  | tokBurnChecked (amount decimals : Nat)
+  | ataCreateIdempotent
+  | memo (text : Bytes)
   | cuLimit (units : Nat)
   | cuPrice (microLamports : Nat)
   | esc (e : EscOp)
@@ -74,6 +86,12 @@ def decodeToken : Bytes → Option Op
   | 6 :: r => do let (t, r) ← readLE 1 r; let (k, r) ← decodeOptKey r; done (.tokSetAuthority t k) r
   | 9 :: r => done .tokClose r
   | 8 :: r => do let (a, r) ← readLE 8 r; done (.tokBurn a) r
+  | 15 :: r => do let (a, r) ← readLE 8 r; let (d, r) ← readLE 1 r; done (.tokBurnChecked a d) r
+  | _ => none
+
+/-- Only `CreateIdempotent` (tag 1): it never fails on an existing account and creates nothing else. -/
+def decodeAta : Bytes → Option Op
+  | [1] => some .ataCreateIdempotent
   | _ => none
 
 def decodeComputeBudget : Bytes → Option Op
@@ -104,12 +122,16 @@ def decodeOp : Kind → Bytes → Option Op
   | .token, d => decodeToken d
   | .computeBudget, d => decodeComputeBudget d
   | .escrow, d => (decodeEsc d).map .esc
+  | .ata, d => decodeAta d
+  | .memo, d => some (.memo d)
 
 /-- Which program kind an op belongs to. -/
 def Op.kind : Op → Kind
   | .sysTransfer _ => .system
   | .cuLimit _ | .cuPrice _ => .computeBudget
   | .esc _ => .escrow
+  | .ataCreateIdempotent => .ata
+  | .memo _ => .memo
   | _ => .token
 
 /-- Wire encoding of an op (the inverse of `decodeOp`). -/
@@ -123,6 +145,9 @@ def encodeOp : Op → Bytes
   | .tokSetAuthority t (some k) => 6 :: encLE 1 t ++ 1 :: k
   | .tokClose => [9]
   | .tokBurn a => 8 :: encLE 8 a
+  | .tokBurnChecked a d => 15 :: (encLE 8 a ++ encLE 1 d)
+  | .ataCreateIdempotent => [1]
+  | .memo t => t
   | .cuLimit u => 2 :: encLE 4 u
   | .cuPrice p => 3 :: encLE 8 p
   | .esc (.openEscrow a) => 0 :: a
@@ -135,9 +160,9 @@ def encodeOp : Op → Bytes
 /-- Field ranges an op must respect to have a wire encoding (u64, u8, u32, 32-byte keys). -/
 def Op.WellFormed : Op → Prop
   | .sysTransfer n | .tokTransfer n | .tokApprove n | .tokBurn n | .cuPrice n => n < 2 ^ 64
-  | .tokTransferChecked a d | .tokApproveChecked a d => a < 2 ^ 64 ∧ d < 2 ^ 8
+  | .tokTransferChecked a d | .tokApproveChecked a d | .tokBurnChecked a d => a < 2 ^ 64 ∧ d < 2 ^ 8
   | .tokSetAuthority t k => t < 2 ^ 8 ∧ ∀ key, k = some key → key.length = 32
-  | .tokClose => True
+  | .tokClose | .ataCreateIdempotent | .memo _ => True
   | .cuLimit u => u < 2 ^ 32
   | .esc (.openEscrow a) => a.length = 284
   | .esc (.commit h) | .esc (.rotateAttestor h) => h.length = 32

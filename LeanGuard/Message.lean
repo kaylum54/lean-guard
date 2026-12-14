@@ -10,13 +10,12 @@ inductive Reason where
   | unsupportedVersion   -- versioned message other than v0
   | addressLookups       -- v0 message with address lookup tables (not supported, fail closed)
   | signatureCount       -- signature count differs from the header
-  | header               -- header not exactly: one signer, writable, counts in range
-  | feePayer             -- fee payer (key 0) is not the agent
+  | header               -- header not exactly the policy's signers, fee payer writable, counts in range
+  | feePayer             -- the first keys are not the policy's fee payer and agent
   | duplicateKeys        -- an address appears twice in the key list
   | badIndex             -- program or account index out of range, or program is key 0
   | programNotAllowed    -- G1
   | unknownInstruction   -- G4: allowlisted program, data is not a known instruction
-  | token2022Unsupported -- Token-2022 instructions are decoded but not accepted in v0
   | forbiddenInstruction -- G3: Transfer (unchecked), Burn, Approve(Checked), SetAuthority, CloseAccount
   | badAccounts          -- known instruction with an unexpected account list
   | notAgentAuthority    -- source / authority is not the agent
@@ -26,6 +25,9 @@ inductive Reason where
   | duplicateComputeBudget -- more than one SetComputeUnitLimit or SetComputeUnitPrice
   | overSpend            -- G2 (SOL includes the worst-case fee)
   | payoutMismatch       -- G6: escrow release not matching a recorded payout (escrow, payee, amount)
+  | commitMismatch       -- G8: escrow commit not matching a recorded commit (escrow, sha256 of proof hash, payee, salt)
+  | burnMismatch         -- G9: BurnChecked not matching a recorded burn (account, mint, amount)
+  | ataMismatch          -- G9: CreateIdempotent not matching a recorded (account, owner, mint)
   deriving DecidableEq, Repr
 
 structure Header where

@@ -6,6 +6,7 @@ import Lean.Data.Json
   lean-guard <policy.json> [base64-tx]   check one tx (tx from stdin if omitted)
   lean-guard --batch <policy.json>       one base64 tx per stdin line -> one JSON verdict per line
   lean-guard --decode                    one base64 tx per stdin line -> decoded message JSON per line
+  lean-guard --sha256                    one base64 input per stdin line -> its SHA-256 in hex per line (tests)
 
 Exit codes (single check): 0 accept, 1 reject, 2 bad input. -/
 
@@ -86,6 +87,24 @@ def parsePayout (j : Json) : Except String Payout := do
     escrowData := ← match b64decode d with | some b => pure b | none => throw "escrowData: bad base64"
   }
 
+def getBytes (j : Json) (f : String) : Except String Bytes := do
+  match b64decode (← (j.getObjValD f).getStr?) with | some b => pure b | none => throw s!"{f}: bad base64"
+
+def getHex32 (j : Json) (f : String) : Except String Bytes := do
+  let s ← (j.getObjValD f).getStr?
+  let cs := s.toList
+  let v (c : Char) : Option Nat := if '0' ≤ c ∧ c ≤ '9' then some (c.toNat - '0'.toNat)
+    else if 'a' ≤ c ∧ c ≤ 'f' then some (c.toNat - 'a'.toNat + 10) else none
+  if cs.length ≠ 64 then throw s!"{f}: 64 lowercase hex characters"
+  (List.range 32).mapM fun i => match v cs[2 * i]!, v cs[2 * i + 1]! with
+    | some a, some b => pure (UInt8.ofNat (16 * a + b))
+    | _, _ => throw s!"{f}: not hex"
+
+def getList (j : Json) (f : String) (g : Json → Except String α) : Except String (List α) := do
+  match j.getObjValD f with
+  | .null => pure []
+  | v => (← v.getArr?).toList.mapM g
+
 def parsePolicy (j : Json) : Except String Policy := do
   pure {
     agent := ← getKey (j.getObjValD "agent")
@@ -95,9 +114,18 @@ def parsePolicy (j : Json) : Except String Policy := do
     tokenAccounts := ← getMap j "tokenAccounts" getKey
     destinations := ← getKeys j "destinations"
     maxCuPrice := ← getNat (j.getObjValD "maxCuPrice")
-    payouts := ← match j.getObjValD "payouts" with
-      | .null => pure []
-      | v => do (← v.getArr?).toList.mapM parsePayout
+    payouts := ← getList j "payouts" parsePayout
+    feePayer := ← match j.getObjValD "feePayer" with
+      | .null => pure none
+      | v => some <$> getKey v
+    burns := ← getList j "burns" fun b => do
+      pure { account := ← getKey (b.getObjValD "account"), mint := ← getKey (b.getObjValD "mint"),
+             amount := ← getNat (b.getObjValD "amount") }
+    atas := ← getList j "atas" fun a => do
+      pure { ata := ← getKey (a.getObjValD "ata"), owner := ← getKey (a.getObjValD "owner"), mint := ← getKey (a.getObjValD "mint") }
+    commits := ← getList j "commits" fun c => do
+      pure { escrow := ← getKey (c.getObjValD "escrow"), payTo := ← getKey (c.getObjValD "payTo"),
+             proofHash := ← getHex32 c "proofHash", salt := ← getHex32 c "salt", escrowData := ← getBytes c "escrowData" }
   }
 
 def reasonStr (r : Reason) : String :=
@@ -109,10 +137,10 @@ def reasonStr (r : Reason) : String :=
   | .unknownInstruction => "unknown_instruction" | .badAccounts => "bad_accounts"
   | .notAgentAuthority => "not_agent_authority" | .unknownSource => "unknown_source"
   | .destinationNotAllowed => "destination_not_allowed"
-  | .token2022Unsupported => "token2022_unsupported"
   | .forbiddenInstruction => "forbidden_instruction" | .cuPriceTooHigh => "cu_price_too_high"
   | .duplicateComputeBudget => "duplicate_compute_budget"
   | .overSpend => "over_spend" | .payoutMismatch => "payout_mismatch"
+  | .commitMismatch => "commit_mismatch" | .burnMismatch => "burn_mismatch" | .ataMismatch => "ata_mismatch"
 
 def report (p : Policy) (b : Bytes) : Json × UInt32 :=
   let v := check p b
@@ -122,11 +150,11 @@ def report (p : Policy) (b : Bytes) : Json × UInt32 :=
   let (progs, sp) := match decodeTx b with
     | .error _ => ([], [])
     | .ok m =>
-      let assets : List Asset := ((spends m).map (fun (e : Asset × Nat) => e.1)).eraseDups
+      let assets : List Asset := ((spends p m).map (fun (e : Asset × Nat) => e.1)).eraseDups
       (m.ixs.map fun ix => Json.str (b58encode (progOf m ix)),
        assets.map fun a => Json.mkObj [
          ("asset", match a with | Asset.sol => "SOL" | Asset.token k => b58encode k),
-         ("amount", Json.str (toString (spent m a)))])
+         ("amount", Json.str (toString (spent p m a)))])
   (Json.mkObj [("verdict", verdict), ("reason", reason),
     ("program_ids", Json.arr progs.toArray), ("spends", Json.arr sp.toArray),
     ("max_fee_lamports", match decodeTx b with
@@ -169,6 +197,11 @@ def main (args : List String) : IO UInt32 := do
     eachLine fun l => IO.println (match b64decode l with
       | some b => (decodeJson b).compress
       | none => (Json.mkObj [("ok", false), ("reason", "bad_base64")]).compress)
+    pure 0
+  | ["--sha256"] =>
+    eachLine fun l => IO.println (match b64decode l with
+      | some b => hex (sha256 b)
+      | none => "bad_base64")
     pure 0
   | ["--batch", path] =>
     match ← loadPolicy path with

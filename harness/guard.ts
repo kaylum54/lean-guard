@@ -15,6 +15,12 @@ export type Policy = {
   maxCuPrice: string | number;
   // Recorded escrow payouts (G6); escrowData is the escrow account's data (base64) read from chain.
   payouts?: { escrow: string; payTo: string; payToAccount: string; amount: string | number; escrowData: string }[];
+  // A fee payer other than the agent (signs first, pays the fee); the agent signs second (G4d).
+  feePayer?: string;
+  // Recorded intents (G8, G9): exact burns, associated token accounts the agent may create, escrow commits.
+  burns?: { account: string; mint: string; amount: string | number }[];
+  atas?: { ata: string; owner: string; mint: string }[];
+  commits?: { escrow: string; payTo: string; proofHash: string; salt: string; escrowData: string }[]; // hashes: 64 hex
 };
 
 export type Verdict = {
@@ -37,7 +43,7 @@ function command(args: string[]): [string, string[]] {
   return [bin, args];
 }
 
-function run(args: string[], input: string) {
+export function run(args: string[], input: string) {
   const [cmd, argv] = command(args);
   return spawnSync(cmd, argv, { input, encoding: 'utf8', maxBuffer: 1 << 28, env: { ...process.env, MSYS_NO_PATHCONV: '1' } });
 }

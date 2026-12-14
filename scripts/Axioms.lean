@@ -32,3 +32,17 @@ open LeanGuard
 #print axioms LeanGuard.EscrowControls.extra_withdraw
 #print axioms LeanGuard.EscrowControls.extra_rotate
 #print axioms LeanGuard.EscrowControls.other_program
+#print axioms G8_escrow_commit
+#print axioms G9_burns_and_atas
+#print axioms LeanGuard.IntentControls.x402_payout_accepted
+#print axioms LeanGuard.IntentControls.x402_payout_over_cap
+#print axioms LeanGuard.IntentControls.x402_payout_other_destination
+#print axioms LeanGuard.IntentControls.x402_payout_no_fee_payer
+#print axioms LeanGuard.IntentControls.x402_payout_signers_swapped
+#print axioms LeanGuard.IntentControls.burn_accepted
+#print axioms LeanGuard.IntentControls.burn_plus_one
+#print axioms LeanGuard.IntentControls.approve_token2022
+#print axioms LeanGuard.IntentControls.set_authority_token2022
+#print axioms LeanGuard.IntentControls.memo_other_signer
+#print axioms LeanGuard.IntentControls.ata_accepted
+#print axioms LeanGuard.IntentControls.ata_other_owner

@@ -17,6 +17,15 @@ def Allowed (p : Policy) : Op → List Pubkey → Prop
       ∃ r ∈ p.payouts, ∃ c k v mint ver amt,
         accts = [r.escrow, c, k, v, mint, r.payToAccount, token2022Program, ver] ∧ payout = r.payTo ∧
         escrowVaultAmount r.escrowData = some (v, amt) ∧ amt ≤ r.amount
+  | .esc (.commit h), accts =>
+      ∃ c ∈ p.commits, ∃ cp, accts = [p.agent, c.escrow, cp, systemProgram, p.agent] ∧
+        h = sha256 (c.proofHash ++ c.payTo ++ c.salt) ∧ (escrowBond c.escrowData).isSome
+  | .tokBurnChecked a _, accts =>
+      ∃ x ∈ p.burns, accts = [x.account, x.mint, p.agent] ∧ x.amount = a
+  | .ataCreateIdempotent, accts =>
+      ∃ x ∈ p.atas, ∃ tp, accts = [p.agent, x.ata, x.owner, x.mint, systemProgram, tp] ∧
+        (tp = tokenProgram ∨ tp = token2022Program)
+  | .memo _, accts => ∀ a ∈ accts, a = p.agent
   | _, _ => False
 
 theorem releaseOk_iff (r : Payout) (payout : Pubkey) (accts : List Pubkey) :
@@ -49,8 +58,71 @@ theorem ruleCheck_none_iff (p : Policy) (op : Op) (accts : List Pubkey) :
     ruleCheck p op accts = none ↔ Allowed p op accts := by
   cases op with
   | esc e =>
-    cases e <;> unfold ruleCheck <;> (repeat' split) <;>
-      simp_all [Allowed, Op.forbidden, List.any_eq_true, releaseOk_iff] <;> assumption
+    cases e with
+    | commit h =>
+      rcases accts with _ | ⟨k, _ | ⟨e, _ | ⟨cp, _ | ⟨s, _ | ⟨att, _ | ⟨x, rest⟩⟩⟩⟩⟩⟩ <;>
+        try (simp [ruleCheck, Allowed, Op.forbidden]; done)
+      simp only [ruleCheck, Allowed]
+      constructor
+      · intro hr
+        split at hr
+        · cases hr
+        rename_i h1
+        split at hr
+        · cases hr
+        rename_i h2
+        split at hr
+        · rename_i hany
+          obtain ⟨c, hc, hok⟩ := List.any_eq_true.1 hany
+          simp only [commitOk, Bool.and_eq_true, decide_eq_true_eq] at hok
+          obtain ⟨⟨he, hh⟩, hb⟩ := hok
+          have hk : k = p.agent := Classical.byContradiction fun hx => h1 (Or.inl hx)
+          have ha : att = p.agent := Classical.byContradiction fun hx => h1 (Or.inr hx)
+          have hs : s = systemProgram := Classical.byContradiction h2
+          subst hk ha hs he
+          exact ⟨c, hc, cp, rfl, hh, hb⟩
+        · cases hr
+      · rintro ⟨c, hc, cp', heq, hh, hb⟩
+        simp only [List.cons.injEq, and_true] at heq
+        obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := heq
+        have hany : p.commits.any (commitOk · h c.escrow) = true :=
+          List.any_eq_true.2 ⟨c, hc, by simp [commitOk, hh, hb]⟩
+        simp [hany]
+    | _ =>
+      unfold ruleCheck <;> (repeat' split) <;>
+        simp_all [Allowed, Op.forbidden, List.any_eq_true, releaseOk_iff] <;> assumption
+  | tokBurnChecked a d =>
+    rcases accts with _ | ⟨acct, _ | ⟨mint, _ | ⟨auth, _ | ⟨x, rest⟩⟩⟩⟩ <;> simp [ruleCheck, Allowed, Op.forbidden]
+    by_cases hk : auth = p.agent <;> simp_all [burnOk]
+    constructor
+    · rintro ⟨x, hx, h1, h2, h3⟩
+      exact ⟨x, hx, ⟨h1.symm, h2.symm⟩, h3⟩
+    · rintro ⟨x, hx, ⟨h1, h2⟩, h3⟩
+      exact ⟨x, hx, h1.symm, h2.symm, h3⟩
+  | ataCreateIdempotent =>
+    rcases accts with _ | ⟨payer, _ | ⟨ata, _ | ⟨owner, _ | ⟨mint, _ | ⟨s, _ | ⟨tp, _ | ⟨x, rest⟩⟩⟩⟩⟩⟩⟩ <;>
+      simp [ruleCheck, Allowed, Op.forbidden]
+    by_cases hk : payer = p.agent <;> by_cases hs : s = systemProgram <;> simp_all [ataOk]
+    by_cases ht : tp = tokenProgram ∨ tp = token2022Program
+    · have hn : ¬ (¬ tp = tokenProgram ∧ ¬ tp = token2022Program) := fun ⟨a, b⟩ => ht.elim a b
+      simp only [hn, ↓reduceIte]
+      constructor
+      · intro hr
+        split at hr
+        · rename_i hx
+          obtain ⟨x, hx, h1, h2, h3⟩ := hx
+          exact ⟨x, hx, tp, ⟨h1.symm, h2.symm, h3.symm, rfl⟩, ht⟩
+        · cases hr
+      · rintro ⟨x, hx, tp1, ⟨h1, h2, h3, rfl⟩, -⟩
+        have hc : ∃ x, x ∈ p.atas ∧ x.ata = ata ∧ x.owner = owner ∧ x.mint = mint := ⟨x, hx, h1.symm, h2.symm, h3.symm⟩
+        simp only [hc, ↓reduceIte]
+    · have hn : ¬ tp = tokenProgram ∧ ¬ tp = token2022Program := ⟨fun a => ht (.inl a), fun b => ht (.inr b)⟩
+      simp only [hn, not_false_eq_true, and_self, ↓reduceIte]
+      constructor
+      · intro hr; cases hr
+      · rintro ⟨x, -, tp1, ⟨-, -, -, rfl⟩, h⟩
+        exact absurd h ht
+  | memo t => simp [ruleCheck, Allowed, List.all_eq_true]
   | _ =>
     unfold ruleCheck <;> (repeat' split) <;> simp_all [Allowed, Op.forbidden] <;>
       exact ⟨_, _, _, ⟨rfl, rfl, rfl⟩, by assumption, by assumption⟩
@@ -59,7 +131,7 @@ theorem ruleCheck_none_iff (p : Policy) (op : Op) (accts : List Pubkey) :
 theorem ixCheck_none_iff (p : Policy) (m : Msg) (ix : CIx) :
     ixCheck p m ix = none ↔
       (0 < ix.progIdx ∧ ix.progIdx < m.keys.length ∧ ∀ a ∈ ix.accts, a < m.keys.length) ∧
-      progOf m ix ∈ p.programs ∧ progOf m ix ≠ token2022Program ∧
+      progOf m ix ∈ p.programs ∧
       ∃ op, opOf m ix = some op ∧ Allowed p op (acctsOf m ix) := by
   unfold ixCheck
   (repeat' split) <;> simp_all [← ruleCheck_none_iff]
@@ -70,7 +142,7 @@ theorem ixCheck_none_iff (p : Policy) (m : Msg) (ix : CIx) :
 
 theorem checkMsg_accept_iff (p : Policy) (m : Msg) :
     checkMsg p m = .accept ↔
-      headerOk m ∧ m.keys.head? = some p.agent ∧ m.keys.Nodup ∧
+      headerOk p m = true ∧ signersOk p m = true ∧ m.keys.Nodup ∧
       (∀ ix ∈ m.ixs, ixCheck p m ix = none) ∧ cbUnique m = true ∧ capsOk p m = true := by
   unfold checkMsg
   (repeat' split) <;> simp_all [List.findSome?_eq_none_iff]
@@ -101,10 +173,10 @@ theorem G1_allowlist {p : Policy} {b : Bytes} (h : check p b = .accept) :
 
 /-- Everything acceptance gives us about the decoded message. -/
 theorem accept_facts {p : Policy} {b : Bytes} (h : check p b = .accept) :
-    ∃ m, decodeTx b = .ok m ∧ headerOk m ∧ m.keys.head? = some p.agent ∧ m.keys.Nodup ∧
+    ∃ m, decodeTx b = .ok m ∧ headerOk p m = true ∧ signersOk p m = true ∧ m.keys.Nodup ∧
       (∀ ix ∈ m.ixs, (0 < ix.progIdx ∧ ix.progIdx < m.keys.length ∧
           ∀ a ∈ ix.accts, a < m.keys.length) ∧
-        progOf m ix ∈ p.programs ∧ progOf m ix ≠ token2022Program ∧
+        progOf m ix ∈ p.programs ∧
         ∃ op, opOf m ix = some op ∧ Allowed p op (acctsOf m ix)) ∧
       cbUnique m = true ∧ capsOk p m = true := by
   obtain ⟨m, hd, ha⟩ := check_accept h
@@ -114,12 +186,12 @@ theorem accept_facts {p : Policy} {b : Bytes} (h : check p b = .accept) :
 /-! ## G2 spend caps -/
 
 theorem spent_token_le {p : Policy} {m : Msg} (h : capsOk p m = true) (mint : Pubkey) :
-    spent m (.token mint) ≤ p.cap (.token mint) := by
+    spent p m (.token mint) ≤ p.cap (.token mint) := by
   simp only [capsOk, decide_eq_true_eq, Bool.decide_and, Bool.and_eq_true, List.all_eq_true] at h
-  by_cases hx : ∃ e ∈ spends m, e.1 = .token mint
+  by_cases hx : ∃ e ∈ spends p m, e.1 = .token mint
   · obtain ⟨e, he, hm⟩ := hx
     simpa [hm] using h.2 e he
-  · have : (spends m).filter (·.1 = Asset.token mint) = [] := by
+  · have : (spends p m).filter (·.1 = Asset.token mint) = [] := by
       simp only [List.filter_eq_nil_iff, decide_eq_true_eq]
       exact fun e he hm => hx ⟨e, he, hm⟩
     simp [spent, this]
@@ -128,8 +200,8 @@ theorem spent_token_le {p : Policy} {m : Msg} (h : capsOk p m = true) (mint : Pu
 fee is within the SOL cap, and for every mint the gross `TransferChecked` amount is within
 that mint's cap (cap 0 for mints the policy does not list). Per transaction only. -/
 theorem G2_spend_caps {p : Policy} {b : Bytes} (h : check p b = .accept) :
-    ∃ m, decodeTx b = .ok m ∧ spent m .sol + feeOf m ≤ p.solCap ∧
-      ∀ mint, spent m (.token mint) ≤ p.cap (.token mint) := by
+    ∃ m, decodeTx b = .ok m ∧ spent p m .sol + feeOf m ≤ p.solCap ∧
+      ∀ mint, spent p m (.token mint) ≤ p.cap (.token mint) := by
   obtain ⟨m, hd, -, -, -, -, -, hc⟩ := accept_facts h
   refine ⟨m, hd, ?_, spent_token_le hc⟩
   simp only [capsOk, decide_eq_true_eq, Bool.decide_and, Bool.and_eq_true] at hc
@@ -141,18 +213,18 @@ go to an allowlisted destination, and token transfers come from a registered (so
 theorem G2_closed_effects {p : Policy} {b : Bytes} (h : check p b = .accept) :
     ∃ m, decodeTx b = .ok m ∧ ∀ ix ∈ m.ixs, ∃ op, opOf m ix = some op ∧ Allowed p op (acctsOf m ix) := by
   obtain ⟨m, hd, -, -, -, hix, -⟩ := accept_facts h
-  exact ⟨m, hd, fun ix hx => (hix ix hx).2.2.2⟩
+  exact ⟨m, hd, fun ix hx => (hix ix hx).2.2⟩
 
 /-! ## G3 no authority operations -/
 
-/-- G3: an accepted transaction contains no Token-2022 instruction and no unchecked Transfer,
-Burn, Approve, ApproveChecked, SetAuthority or CloseAccount. -/
+/-- G3: an accepted transaction contains no unchecked Transfer, unchecked Burn, Approve, ApproveChecked,
+SetAuthority or CloseAccount (SPL Token or Token-2022), and no escrow open, withdraw, close_commitment or
+rotate_attestor. -/
 theorem G3_no_authority_ops {p : Policy} {b : Bytes} (h : check p b = .accept) :
-    ∃ m, decodeTx b = .ok m ∧ ∀ ix ∈ m.ixs, progOf m ix ≠ token2022Program ∧
-      ∀ op, opOf m ix = some op → op.forbidden = false := by
+    ∃ m, decodeTx b = .ok m ∧ ∀ ix ∈ m.ixs, ∀ op, opOf m ix = some op → op.forbidden = false := by
   obtain ⟨m, hd, -, -, -, hix, -⟩ := accept_facts h
-  refine ⟨m, hd, fun ix hx => ⟨(hix ix hx).2.2.1, fun op hop => ?_⟩⟩
-  obtain ⟨op', hop', hal⟩ := (hix ix hx).2.2.2
+  refine ⟨m, hd, fun ix hx op hop => ?_⟩
+  obtain ⟨op', hop', hal⟩ := (hix ix hx).2.2
   rw [hop] at hop'
   cases hop'
   cases op <;> (try cases ‹EscOp›) <;> simp_all [Allowed, Op.forbidden]
@@ -168,7 +240,7 @@ theorem G4_unknown_rejected {p : Policy} {b : Bytes} {m : Msg} {ix : CIx}
   obtain ⟨m', hd', -, -, -, hall, -⟩ := accept_facts h
   rw [hd] at hd'
   cases hd'
-  obtain ⟨op, hop', -⟩ := (hall ix hix).2.2.2
+  obtain ⟨op, hop', -⟩ := (hall ix hix).2.2
   simp [hop] at hop'
 
 /-- G4b: bytes the decoder rejects (bad lengths, non-canonical compact-u16, trailing bytes,
@@ -213,14 +285,16 @@ theorem v0WithLookupTx_rejected (p : Policy) : check p v0WithLookupTx = .reject 
     unfold lutTail; simp [decCompact]
   exact G4_lookups_check hs ht v0Body_decodes hl
 
-/-- G4d: acceptance implies a complete parse, header = exactly one writable signer, fee payer is
-the agent, no duplicate keys, all indexes in range, and the program is never key 0. -/
+/-- G4d: acceptance implies a complete parse; the signers are exactly the policy's (the agent alone, or the fee payer
+then the agent), in that order and distinct, with the fee payer writable; no duplicate keys; all indexes in range;
+and the program is never key 0. -/
 theorem G4_structure {p : Policy} {b : Bytes} (h : check p b = .accept) :
-    ∃ m, decodeTx b = .ok m ∧ m.header.numSig = 1 ∧ m.header.numROSigned = 0 ∧
-      m.keys.head? = some p.agent ∧ m.keys.Nodup ∧
+    ∃ m, decodeTx b = .ok m ∧ m.header.numSig = p.signers.length ∧ m.header.numROSigned + 1 ≤ p.signers.length ∧
+      m.keys.take p.signers.length = p.signers ∧ p.signers.Nodup ∧ m.keys.Nodup ∧
       ∀ ix ∈ m.ixs, 0 < ix.progIdx ∧ ix.progIdx < m.keys.length ∧ ∀ a ∈ ix.accts, a < m.keys.length := by
-  obtain ⟨m, hd, hh, hp, hn, hix, -⟩ := accept_facts h
-  exact ⟨m, hd, hh.1, hh.2.1, hp, hn, fun ix hx => (hix ix hx).1⟩
+  obtain ⟨m, hd, hh, hs, hn, hix, -⟩ := accept_facts h
+  simp only [headerOk, signersOk, decide_eq_true_eq] at hh hs
+  exact ⟨m, hd, hh.1, hh.2.1, hs.1, hs.2, hn, fun ix hx => (hix ix hx).1⟩
 
 /-! ## G5 decoder round trip -/
 
@@ -258,7 +332,7 @@ theorem G5_roundtrip (op : Op) (h : op.WellFormed) : decodeOp op.kind (encodeOp 
       simp_all [Op.WellFormed, Op.kind, encodeOp, decodeOp, decodeEsc, done, takeN_self]
   | _ =>
     simp_all [Op.WellFormed, Op.kind, encodeOp, decodeOp, decodeToken, decodeSystem,
-      decodeComputeBudget, done, readLE_encLE, readLE_encLE_nil]
+      decodeComputeBudget, decodeAta, done, readLE_encLE, readLE_encLE_nil]
 
 /-! ## G6 / G7 escrow payouts -/
 
@@ -274,7 +348,7 @@ theorem G6_escrow_payout {p : Policy} {b : Bytes} (h : check p b = .accept) :
         escrowVaultAmount r.escrowData = some (v, amt) ∧ amt ≤ r.amount := by
   obtain ⟨m, hd, -, -, -, hix, -⟩ := accept_facts h
   refine ⟨m, hd, fun ix hx ph payout salt pr pv hop => ?_⟩
-  obtain ⟨op, hop', hal⟩ := (hix ix hx).2.2.2
+  obtain ⟨op, hop', hal⟩ := (hix ix hx).2.2
   rw [hop] at hop'
   cases hop'
   obtain ⟨r, hr, c, k, v, mint, ver, amt, ha, hp, he, hle⟩ := hal
@@ -282,20 +356,53 @@ theorem G6_escrow_payout {p : Policy} {b : Bytes} (h : check p b = .accept) :
 
 theorem kindOf_escrow : kindOf escrowProgram = some .escrow := by decide
 
-/-- G7: in an accepted transaction every instruction to the escrow program decodes as a release: no open,
-commit, withdraw (refund or sweep), close_commitment or rotate_attestor, and no undecodable escrow data. -/
+/-- G7: in an accepted transaction every instruction to the escrow program decodes as a release or a commit: no
+open, withdraw (refund or sweep), close_commitment or rotate_attestor, and no undecodable escrow data. -/
 theorem G7_escrow_release_only {p : Policy} {b : Bytes} (h : check p b = .accept) :
     ∃ m, decodeTx b = .ok m ∧ ∀ ix ∈ m.ixs, progOf m ix = escrowProgram →
-      ∃ ph payout salt pr pv, opOf m ix = some (.esc (.release ph payout salt pr pv)) := by
+      (∃ ph payout salt pr pv, opOf m ix = some (.esc (.release ph payout salt pr pv))) ∨
+      ∃ hash, opOf m ix = some (.esc (.commit hash)) := by
   obtain ⟨m, hd, -, -, -, hix, -⟩ := accept_facts h
   refine ⟨m, hd, fun ix hx hp => ?_⟩
-  obtain ⟨op, hop, hal⟩ := (hix ix hx).2.2.2
+  obtain ⟨op, hop, hal⟩ := (hix ix hx).2.2
   have : ∃ e, op = .esc e := by
     simp only [opOf, hp, kindOf_escrow, Option.bind_some, decodeOp, Option.map_eq_some_iff] at hop
     obtain ⟨e, -, rfl⟩ := hop
     exact ⟨e, rfl⟩
   obtain ⟨e, rfl⟩ := this
   cases e <;> simp_all [Allowed]
+
+/-- G8: every escrow commit in an accepted transaction matches a recorded commit `c`: the agent commits (and attests)
+to `c.escrow`, and the commitment is `sha256(c.proofHash ‖ c.payTo ‖ c.salt)`, so the only payout a later release
+can reveal for it is `c.payTo`. That `sha256` is FIPS 180-4 SHA-256 is tested, not proved. -/
+theorem G8_escrow_commit {p : Policy} {b : Bytes} (h : check p b = .accept) :
+    ∃ m, decodeTx b = .ok m ∧ ∀ ix ∈ m.ixs, ∀ hash, opOf m ix = some (.esc (.commit hash)) →
+      ∃ c ∈ p.commits, hash = sha256 (c.proofHash ++ c.payTo ++ c.salt) ∧
+        ∃ cp, acctsOf m ix = [p.agent, c.escrow, cp, systemProgram, p.agent] := by
+  obtain ⟨m, hd, -, -, -, hix, -⟩ := accept_facts h
+  refine ⟨m, hd, fun ix hx hash hop => ?_⟩
+  obtain ⟨op, hop', hal⟩ := (hix ix hx).2.2
+  rw [hop] at hop'
+  cases hop'
+  obtain ⟨c, hc, cp, ha, hh, -⟩ := hal
+  exact ⟨c, hc, hh, cp, ha⟩
+
+/-- G9: every `BurnChecked` in an accepted transaction is a recorded burn (that account, that mint, exactly that
+amount, the agent as authority), and every associated token account `CreateIdempotent` is a recorded one, paid by
+the agent, through the System program and a token program. -/
+theorem G9_burns_and_atas {p : Policy} {b : Bytes} (h : check p b = .accept) :
+    ∃ m, decodeTx b = .ok m ∧ ∀ ix ∈ m.ixs,
+      (∀ a d, opOf m ix = some (.tokBurnChecked a d) →
+        ∃ x ∈ p.burns, acctsOf m ix = [x.account, x.mint, p.agent] ∧ x.amount = a) ∧
+      (opOf m ix = some .ataCreateIdempotent →
+        ∃ x ∈ p.atas, ∃ tp, acctsOf m ix = [p.agent, x.ata, x.owner, x.mint, systemProgram, tp] ∧
+          (tp = tokenProgram ∨ tp = token2022Program)) := by
+  obtain ⟨m, hd, -, -, -, hix, -⟩ := accept_facts h
+  refine ⟨m, hd, fun ix hx => ⟨fun a d hop => ?_, fun hop => ?_⟩⟩ <;>
+  · obtain ⟨op, hop', hal⟩ := (hix ix hx).2.2
+    rw [hop] at hop'
+    cases hop'
+    exact hal
 
 /-! ## Non-vacuity: the checker is not reject-all -/
 
@@ -310,9 +417,9 @@ theorem kindOf_system : kindOf systemProgram = some .system := by simp [kindOf]
 transfer of `n` lamports is accepted exactly when `n` plus the 5000-lamport base fee fits the SOL
 cap. So acceptance happens, and the cap boundary is exact. -/
 theorem nonvacuous_sol_transfer (p : Policy) (dest bh : Pubkey) (n : Nat) (hn : n < 2 ^ 64)
-    (h1 : p.agent ≠ dest) (h2 : p.agent ≠ systemProgram) (h3 : dest ≠ systemProgram)
+    (hf : p.feePayer = none) (h1 : p.agent ≠ dest) (h2 : p.agent ≠ systemProgram) (h3 : dest ≠ systemProgram)
     (hs : systemProgram ∈ p.programs) (hd : dest ∈ p.destinations)
-    (h22 : systemProgram ≠ token2022Program) (hcb : systemProgram ≠ computeBudgetProgram) :
+    (hcb : systemProgram ≠ computeBudgetProgram) :
     checkMsg p (transferMsg p.agent dest bh n) = .accept ↔ n + 5000 ≤ p.solCap := by
   have hdec : decodeOp .system (encodeOp (.sysTransfer n)) = some (.sysTransfer n) :=
     G5_roundtrip (.sysTransfer n) hn
@@ -321,9 +428,9 @@ theorem nonvacuous_sol_transfer (p : Policy) (dest bh : Pubkey) (n : Nat) (hn : 
     simp [opOf, progOf, transferMsg, kindOf_system, hdec]
   rw [checkMsg_accept_iff]
   simp only [transferMsg] at hop
-  simp [headerOk, transferMsg, ixCheck_none_iff, progOf, acctsOf, Allowed, cbUnique, capsOk,
+  simp [headerOk, signersOk, Policy.signers, hf, transferMsg, ixCheck_none_iff, progOf, acctsOf, Allowed, cbUnique, capsOk,
     ops, spends, spent, spendOf, feeOf, cuLimitOf, cuPriceOf, Policy.cap, h1, h2, h3,
-    hs, hd, h22, hcb, hop]
+    hs, hd, hcb, hop]
   omega
 
 end LeanGuard

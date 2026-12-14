@@ -9,17 +9,21 @@ Scope: Lean-proved acceptance properties for a small, documented transaction sub
 A transaction is accepted only if all of these hold:
 
 - Legacy or v0 message, parsed completely, with no address lookup tables. The v1 wire format is rejected.
-- Exactly one signer. That signer is the policy's agent, is the fee payer (key 0) and is writable.
+- The signers are the policy's agent alone (fee payer, key 0), or `feePayer` then the agent when the policy names a fee payer (an x402 facilitator or a sponsor). Signers are writable and distinct.
 - No duplicate account keys, every index in range, and no instruction whose program is key 0.
 - Every top-level instruction calls an allowlisted program and decodes to one of:
   - System `Transfer` from the agent to an allowlisted address;
-  - SPL Token (classic program) `TransferChecked` with the agent as authority, from a registered (source token account, mint) pair, to an allowlisted token account;
+  - SPL Token or Token-2022 `TransferChecked` with the agent as authority, from a registered (source token account, mint) pair, to an allowlisted token account;
+  - SPL Token or Token-2022 `BurnChecked` with the agent as authority that matches a recorded burn exactly (G9);
+  - Associated token account `CreateIdempotent` paid by the agent that matches a recorded (ata, owner, mint) (G9);
+  - Memo, naming no account but the agent;
+  - Bounty escrow `commit` whose hash is `sha256(proofHash ‖ payTo ‖ salt)` of a recorded commit, signed by the agent as committer and attestor (G8);
   - Compute Budget `SetComputeUnitLimit` and `SetComputeUnitPrice` (price at most the policy max, each at most once);
-  - Bounty escrow `release` (tag 2, exactly 8 accounts, exact data length) that matches a recorded payout: the recorded escrow, the recorded payout wallet in the release data, the recorded payout token account, Token-2022 as the token program, and recorded escrow data whose vault is this release's and whose reward is at most the recorded amount (G6). Every other escrow instruction is rejected: `open`, `commit`, `withdraw`, `close_commitment`, `rotate_attestor` (G7).
+  - Bounty escrow `release` (tag 2, exactly 8 accounts, exact data length) that matches a recorded payout: the recorded escrow, the recorded payout wallet in the release data, the recorded payout token account, Token-2022 as the token program, and recorded escrow data whose vault is this release's and whose reward is at most the recorded amount (G6). Every other escrow instruction is rejected: `open`, `withdraw`, `close_commitment`, `rotate_attestor` (G7).
 - Exact account lists (no multisig signer lists, no extra accounts) and exact data lengths.
-- SOL transferred plus the worst-case fee (5000 lamports per signature plus `ceil(price × limit / 10⁶)`, with a 200k CU per instruction over-estimate when no limit is set) is within the SOL cap. Per mint, the `TransferChecked` total is within that mint's cap. A mint with no cap has cap 0.
+- SOL transferred plus the worst-case fee (5000 lamports per signature plus `ceil(price × limit / 10⁶)`, with a 200k CU per instruction over-estimate when no limit is set) is within the SOL cap. An ATA create counts its rent and a commit its bond plus rent against the SOL cap. Per mint, the `TransferChecked` and `BurnChecked` total is within that mint's cap. A mint with no cap has cap 0.
 
-Everything else is rejected, including Token-2022, unchecked `Transfer`, `Burn`, `Approve`, `ApproveChecked`, `SetAuthority`, `CloseAccount`, `CreateAccount`, `AdvanceNonceAccount` (durable nonce), any instruction with trailing data bytes, and any program without a decoder.
+Everything else is rejected, including unchecked `Transfer`, `Burn`, `Approve`, `ApproveChecked`, `SetAuthority`, `CloseAccount`, `CreateAccount`, `AdvanceNonceAccount` (durable nonce), any instruction with trailing data bytes, and any program without a decoder.
 
 ## How the proof reaches what runs
 
@@ -61,11 +65,16 @@ Output: `{"verdict","reason","program_ids","spends","max_fee_lamports"}`. Policy
   "destinations": ["<wallet or token account>"],
   "maxCuPrice": "50000",
   "payouts": [{ "escrow": "<escrow account>", "payTo": "<winner wallet>", "payToAccount": "<winner's Token-2022 ATA>",
-                "amount": "1000000", "escrowData": "<escrow account data, base64, read from chain>" }]
+                "amount": "1000000", "escrowData": "<escrow account data, base64, read from chain>" }],
+  "feePayer": "<optional: a fee payer that signs before the agent>",
+  "burns": [{ "account": "<token account>", "mint": "<mint>", "amount": "1000000" }],
+  "atas": [{ "ata": "<associated token account>", "owner": "<wallet>", "mint": "<mint>" }],
+  "commits": [{ "escrow": "<escrow account>", "payTo": "<winner wallet>", "proofHash": "<64 hex>", "salt": "<64 hex>",
+                "escrowData": "<escrow account data, base64>" }]
 }
 ```
 
-`payouts` is optional. Without it no escrow instruction is accepted.
+`payouts`, `burns`, `atas` and `commits` are optional; without a record the matching instruction is rejected. `lean-guard --sha256` hashes base64 lines (one hex digest per line).
 
 `examples/policy.json` is a generated sample with random addresses.
 
@@ -78,7 +87,7 @@ Agent side:
 
 Lean Directory pays bounty winners through its escrow program. A payout is a `release` transaction: Compute Budget `SetComputeUnitLimit` plus the escrow `release`, signed by the keeper key (`packages/x402-payout/src/escrow-flow.mjs` in leansvm). The escrow then pays its own reward by CPI. The decoder in `LeanGuard/Instr.lean` reads all six escrow instructions from the program's source (`programs/bounty-escrow/src/lib.rs`). `test/escrow.test.ts` runs all 4 mainnet transactions of the program and 25 mutated copies through the binary: the one real payout, [4g3BYBzr…](https://solscan.io/tx/4g3BYBzrNPjEsQZVoRnvEuSjMX2dYvATsETLWQtSio9nzjoC7V3tXpyHHSVpdygRPKAd3YXAx8f3sNon6SYWD2AH), is accepted with its record, and every mutation is rejected.
 
-Not wired in yet. `integrations/x402-sign.md` has the change the keeper's release path needs (run `lean-guard` on the unsigned bytes, refuse on anything but accept, sign those bytes). Until it is applied, the payouts are not guarded. The x402 signing page builds the fund wallet's x402-rail steps, not escrow payouts.
+Wired in on leansvm's `escrow-payouts` branch (`packages/x402-payout/src/lean-guard.mjs`, `guardedTx`): every transaction the agent keys sign on the payout rails (the x402 payment, the escrow commit, the escrow release, the reserve burn, the winner's token account) is compiled once, checked as those bytes, and signed only on accept. The fund wallet's own signatures (the escrow open, the Phantom signing page) are not guarded.
 
 ## Threat model
 
