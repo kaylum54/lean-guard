@@ -1,0 +1,41 @@
+Script started on 2026-12-14 08:34:46+00:00 [COMMAND="echo "\$ bash scripts/build.sh"; bash scripts/build.sh; echo "\$ bash scripts/hygiene.sh"; bash scripts/hygiene.sh; echo "\$ bash scripts/loc.sh"; bash scripts/loc.sh" <not executed on terminal>]
+$ bash scripts/build.sh
+⣾ [0/0] Running job computation (+ 0 more)[2K⣷ [1/19] Running LeanGuard.Bytes (+ 1 more)[2K⣯ [2/27] Running LeanGuard.Bytes (+ 0 more)[2K⣟ [5/27] Running LeanGuard.Message (+ 0 more)[2K⡿ [6/27] Running LeanGuard.Instr (+ 0 more)[2K⢿ [11/27] Running LeanGuard.Policy (+ 0 more)[2K⣻ [13/27] Running LeanGuard.Policy:c.o (+ 0 more)[2K⣽ [15/27] Running LeanGuard.Theorems (+ 0 more)[2K⣾ [18/27] Running LeanGuard.Controls:c.o (+ 0 more)[2K⣷ [20/27] Running LeanGuard (+ 0 more)[2K⣯ [24/27] Running Main (+ 0 more)[2KBuild completed successfully (27 jobs).
+
+real	0m1.846s
+user	0m0.623s
+sys	0m0.117s
+$ bash scripts/hygiene.sh
+hygiene: no sorry/admit/native_decide/bv_decide/maxHeartbeats/maxRecDepth/axiom/implemented_by/extern in LeanGuard/
+'LeanGuard.G1_allowlist' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LeanGuard.G2_spend_caps' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LeanGuard.G2_closed_effects' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LeanGuard.G3_no_authority_ops' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LeanGuard.G4_unknown_rejected' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LeanGuard.G4_malformed_rejected' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LeanGuard.G4_lookups_rejected' depends on axioms: [propext]
+'LeanGuard.G4_lookups_check' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LeanGuard.v0WithLookupTx_rejected' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LeanGuard.G4_structure' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LeanGuard.G5_roundtrip' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LeanGuard.nonvacuous_sol_transfer' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LeanGuard.ruleCheck_none_iff' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LeanGuard.Controls.accept_sol_verdict' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LeanGuard.Controls.accept_token_verdict' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LeanGuard.Controls.g1_unlisted_program_verdict' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LeanGuard.Controls.g2_overspend_verdict' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LeanGuard.Controls.g3_approve_verdict' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LeanGuard.Controls.g4_hidden_transfer_verdict' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LeanGuard.Controls.g4_lookups_tail' does not depend on any axioms
+'LeanGuard.Controls.g4_noncanonical_compact' does not depend on any axioms
+'LeanGuard.Controls.g4_trailing_byte' depends on axioms: [propext]
+axiom census: only propext / Classical.choice / Quot.sound (or none)
+$ bash scripts/loc.sh
+checker (LeanGuard/Bytes,Instr,Message,Policy.lean; Bytes.lean includes 4 small lemmas): 358
+proofs (LeanGuard/Theorems.lean): 206
+kernel-checked controls (LeanGuard/Controls.lean, generated): 81
+CLI glue, unproved (Main.lean: JSON, base58, base64): 157
+TypeScript harness (harness/*.ts): 128
+theorem/lemma declarations: LeanGuard/Bytes.lean:4 LeanGuard/Controls.lean:9 LeanGuard/Instr.lean:0 LeanGuard/Message.lean:0 LeanGuard/Policy.lean:0 LeanGuard/Theorems.lean:21
+
+Script done on 2026-12-14 08:34:52+00:00 [COMMAND_EXIT_CODE="0"]
