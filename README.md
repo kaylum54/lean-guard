@@ -15,14 +15,14 @@ A transaction is accepted only if all of these hold:
   - System `Transfer` from the agent to an allowlisted address;
   - SPL Token or Token-2022 `TransferChecked` with the agent as authority, from a registered (source token account, mint) pair, to an allowlisted token account;
   - SPL Token or Token-2022 `BurnChecked` with the agent as authority that matches a recorded burn exactly (G9);
-  - Associated token account `CreateIdempotent` paid by the agent that matches a recorded (ata, owner, mint) (G9);
+  - Associated token account `CreateIdempotent` paid by the agent that matches a recorded (ata, owner, mint, size) (G9);
   - Memo, naming no account but the agent;
   - Bounty escrow `commit` whose hash is `sha256(proofHash ‖ payTo ‖ salt)` of a recorded commit, signed by the agent as committer and attestor (G8);
   - Compute Budget `SetComputeUnitLimit` and `SetComputeUnitPrice` (price at most the policy max, each at most once);
-  - Bounty escrow `release` (tag 2, exactly 8 accounts, exact data length) that matches a recorded payout: the recorded escrow, the recorded payout wallet in the release data, the recorded payout token account, Token-2022 as the token program, and recorded escrow data whose vault is this release's and whose reward is at most the recorded amount (G6). Every other escrow instruction is rejected: `open`, `withdraw`, `close_commitment`, `rotate_attestor` (G7).
+  - Bounty escrow `release` (tag 2, exactly 8 accounts, exact data length) that matches a recorded payout: the recorded escrow, the recorded commitment account and committer, the mint and verifier stored in the recorded escrow data, the recorded payout wallet in the release data, the recorded payout token account, Token-2022 as the token program, and recorded escrow data whose vault is this release's and whose reward is at most the recorded amount (G6). Every other escrow instruction is rejected: `open`, `withdraw`, `close_commitment`, `rotate_attestor` (G7).
 - Each recorded burn, ATA, commit and payout authorizes one instruction. Two identical burns need two identical burn records; with one record the transaction is rejected as `intent_reused` (G10). Before this check, one record could authorize any number of identical instructions, limited only by the caps (reported by Radenlingga).
 - Exact account lists (no multisig signer lists, no extra accounts) and exact data lengths.
-- SOL transferred plus the worst-case fee (5000 lamports per signature plus `ceil(price × limit / 10⁶)`, with a 200k CU per instruction over-estimate when no limit is set) is within the SOL cap. An ATA create counts its rent and a commit its bond plus rent against the SOL cap; the bond is the largest among the records the commit matches. Per mint, the `TransferChecked` and `BurnChecked` total is within that mint's cap. A mint with no cap has cap 0.
+- SOL transferred plus the worst-case fee (5000 lamports per signature plus `ceil(price × limit / 10⁶)`, with a 200k CU per instruction over-estimate when no limit is set) is within the SOL cap. An ATA create counts the rent of its recorded size, at least 170 bytes: (128 + size) × 6960 lamports, so a Token-2022 account for a mint with a transfer fee (182 bytes) counts 2,157,600. Before 15 Dec every create counted 2,074,080 (170 bytes), which under-counted such accounts. A commit counts its bond plus rent against the SOL cap; the bond is the largest among the records the commit matches. Per mint, the `TransferChecked` and `BurnChecked` total is within that mint's cap. A mint with no cap has cap 0.
 
 Everything else is rejected, including unchecked `Transfer`, `Burn`, `Approve`, `ApproveChecked`, `SetAuthority`, `CloseAccount`, `CreateAccount`, `AdvanceNonceAccount` (durable nonce), any instruction with trailing data bytes, and any program without a decoder.
 
@@ -65,17 +65,17 @@ Output: `{"verdict","reason","program_ids","spends","max_fee_lamports"}`. Policy
   "tokenAccounts": { "<agent token account>": "<its mint>" },
   "destinations": ["<wallet or token account>"],
   "maxCuPrice": "50000",
-  "payouts": [{ "escrow": "<escrow account>", "payTo": "<winner wallet>", "payToAccount": "<winner's Token-2022 ATA>",
+  "payouts": [{ "escrow": "<escrow account>", "commitment": "<commitment account>", "committer": "<its committer>", "payTo": "<winner wallet>", "payToAccount": "<winner's Token-2022 ATA>",
                 "amount": "1000000", "escrowData": "<escrow account data, base64, read from chain>" }],
   "feePayer": "<optional: a fee payer that signs before the agent>",
   "burns": [{ "account": "<token account>", "mint": "<mint>", "amount": "1000000" }],
-  "atas": [{ "ata": "<associated token account>", "owner": "<wallet>", "mint": "<mint>" }],
+  "atas": [{ "ata": "<associated token account>", "owner": "<wallet>", "mint": "<mint>", "size": "170" }],
   "commits": [{ "escrow": "<escrow account>", "payTo": "<winner wallet>", "proofHash": "<64 hex>", "salt": "<64 hex>",
                 "escrowData": "<escrow account data, base64>" }]
 }
 ```
 
-`payouts`, `burns`, `atas` and `commits` are optional; without a record the matching instruction is rejected. `lean-guard --sha256` hashes base64 lines (one hex digest per line).
+`payouts`, `burns`, `atas` and `commits` are optional; without a record the matching instruction is rejected. A payout names the commitment account its release reveals and that commitment's committer (who gets its rent and bond back); the guard cannot derive the commitment address, which needs an off-curve check, so the caller records it. An ATA's `size` is the token account's data length for that mint: 165 for SPL Token; for Token-2022, 166 plus the extensions the mint requires plus 4 for ImmutableOwner (170 with none, 182 with a transfer fee). Read it from the mint (for example `getAccountLenForMint` with ImmutableOwner added); a size below the real one lets a create spend more SOL than the cap counts. `lean-guard --sha256` hashes base64 lines (one hex digest per line).
 
 `examples/policy.json` is a generated sample with random addresses.
 
@@ -86,7 +86,7 @@ Agent side:
 
 ## Escrow payouts (v3, partly done)
 
-Lean Directory pays bounty winners through its escrow program. A payout is a `release` transaction: Compute Budget `SetComputeUnitLimit` plus the escrow `release`, signed by the keeper key (`packages/x402-payout/src/escrow-flow.mjs` in leansvm). The escrow then pays its own reward by CPI. The decoder in `LeanGuard/Instr.lean` reads all six escrow instructions from the program's source (`programs/bounty-escrow/src/lib.rs`). `test/escrow.test.ts` runs all 4 mainnet transactions of the program and 25 mutated copies through the binary: the one real payout, [4g3BYBzr…](https://solscan.io/tx/4g3BYBzrNPjEsQZVoRnvEuSjMX2dYvATsETLWQtSio9nzjoC7V3tXpyHHSVpdygRPKAd3YXAx8f3sNon6SYWD2AH), is accepted with its record, and every mutation is rejected.
+Lean Directory pays bounty winners through its escrow program. A payout is a `release` transaction: Compute Budget `SetComputeUnitLimit` plus the escrow `release`, signed by the keeper key (`packages/x402-payout/src/escrow-flow.mjs` in leansvm). The escrow then pays its own reward by CPI. The decoder in `LeanGuard/Instr.lean` reads all six escrow instructions from the program's source (`programs/bounty-escrow/src/lib.rs`). `test/escrow.test.ts` runs all 4 mainnet transactions of the program and 33 mutated copies through the binary: the one real payout, [4g3BYBzr…](https://solscan.io/tx/4g3BYBzrNPjEsQZVoRnvEuSjMX2dYvATsETLWQtSio9nzjoC7V3tXpyHHSVpdygRPKAd3YXAx8f3sNon6SYWD2AH), is accepted with its record, and every mutation is rejected.
 
 Wired in on leansvm's `escrow-payouts` branch (`packages/x402-payout/src/lean-guard.mjs`, `guardedTx`): every transaction the agent keys sign on the payout rails (the x402 payment, the escrow commit, the escrow release, the reserve burn, the winner's token account) is compiled once, checked as those bytes, and signed only on accept. The fund wallet's own signatures (the escrow open, the Phantom signing page) are not guarded.
 
@@ -101,7 +101,8 @@ Assumptions outside the proof:
 - The Lean compiler, the C toolchain and the runtime execute the checker as written.
 - The decoder matches Solana's wire format. This is tested, not proved.
 - The System and SPL Token programs behave as their instruction layouts say. The cap bounds decoded amounts; it does not model execution.
-- The escrow program pays a release as its source says: its reward (fixed at `open`) to the release's payout wallet's ATA, and only when the revealed payout hashes to the commitment. The escrow data in a payout record is the chain's; the caller reads it.
+- The escrow program pays a release as its source says: its reward (fixed at `open`) to the release's payout wallet's ATA, and only when the revealed payout hashes to the commitment. The escrow data in a payout record is the chain's; the caller reads it. The commitment and committer in a payout record are the ones the commit created.
+- The `size` in an ATA record is at least the account size the token program gives for that mint.
 - The payout record (winner, amount) is right. The guard enforces the record; it does not check how it was made.
 - Existing token delegates, Token-2022 permanent delegates and other authority granted before the agent signs are outside the guard.
 

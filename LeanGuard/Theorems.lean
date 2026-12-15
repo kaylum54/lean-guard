@@ -14,8 +14,9 @@ def Allowed (p : Policy) : Op → List Pubkey → Prop
   | .cuLimit _, accts => accts = []
   | .cuPrice n, accts => accts = [] ∧ n ≤ p.maxCuPrice
   | .esc (.release _ payout _ _ _), accts =>
-      ∃ r ∈ p.payouts, ∃ c k v mint ver amt,
-        accts = [r.escrow, c, k, v, mint, r.payToAccount, token2022Program, ver] ∧ payout = r.payTo ∧
+      ∃ r ∈ p.payouts, ∃ v amt,
+        accts = [r.escrow, r.commitment, r.committer, v, keyAt r.escrowData 36, r.payToAccount, token2022Program,
+          keyAt r.escrowData 248] ∧ payout = r.payTo ∧
         escrowVaultAmount r.escrowData = some (v, amt) ∧ amt ≤ r.amount
   | .esc (.commit h), accts =>
       ∃ c ∈ p.commits, ∃ cp, accts = [p.agent, c.escrow, cp, systemProgram, p.agent] ∧
@@ -29,8 +30,9 @@ def Allowed (p : Policy) : Op → List Pubkey → Prop
   | _, _ => False
 
 theorem releaseOk_iff (r : Payout) (payout : Pubkey) (accts : List Pubkey) :
-    releaseOk r payout accts = true ↔ ∃ c k v mint ver amt,
-      accts = [r.escrow, c, k, v, mint, r.payToAccount, token2022Program, ver] ∧ payout = r.payTo ∧
+    releaseOk r payout accts = true ↔ ∃ v amt,
+      accts = [r.escrow, r.commitment, r.committer, v, keyAt r.escrowData 36, r.payToAccount, token2022Program,
+        keyAt r.escrowData 248] ∧ payout = r.payTo ∧
       escrowVaultAmount r.escrowData = some (v, amt) ∧ amt ≤ r.amount := by
   unfold releaseOk
   split
@@ -39,19 +41,19 @@ theorem releaseOk_iff (r : Payout) (payout : Pubkey) (accts : List Pubkey) :
     · rename_i v' amt he
       simp only [decide_eq_true_eq, List.cons.injEq, and_true]
       constructor
-      · rintro ⟨rfl, rfl, rfl, rfl, rfl, h⟩
-        exact ⟨c, k, v', mint, ver, amt, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, he, h⟩
-      · rintro ⟨c', k', v'', mint', ver', amt', ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, he', h⟩
+      · rintro ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, h⟩
+        exact ⟨_, amt, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, he, h⟩
+      · rintro ⟨v'', amt', ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, he', h⟩
         rw [he] at he'
         cases he'
-        exact ⟨rfl, rfl, rfl, rfl, rfl, h⟩
+        exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, h⟩
     · rename_i he
       simp only [Bool.false_eq_true, false_iff, not_exists, not_and]
-      intro c' k' v'' mint' ver' amt' _ _ he'
+      intro v'' amt' _ _ he'
       simp [he'] at he
   · rename_i hne
     simp only [Bool.false_eq_true, false_iff, not_exists, not_and]
-    intro c k v mint ver amt ha
+    intro v amt ha
     exact absurd ha (hne _ _ _ _ _ _ _ _)
 
 theorem ruleCheck_none_iff (p : Policy) (op : Op) (accts : List Pubkey) :
@@ -336,23 +338,25 @@ theorem G5_roundtrip (op : Op) (h : op.WellFormed) : decodeOp op.kind (encodeOp 
 
 /-! ## G6 / G7 escrow payouts -/
 
-/-- G6: every escrow release in an accepted transaction matches a recorded payout `r`: it names `r.escrow`, pays
+/-- G6: every escrow release in an accepted transaction matches a recorded payout `r`: it names `r.escrow`, the recorded
+commitment and committer, and the mint and verifier in the recorded escrow data (offsets 36, 248), pays
 the payout wallet `r.payTo` (release data) into `r.payToAccount` through Token-2022, and the escrow data recorded
 with `r` has this release's vault and a reward of at most `r.amount`. The escrow pays the reward in its own data
 (core `release`: `amount: f.e.amount`); that the recorded data is the chain's is assumed, not proved. -/
 theorem G6_escrow_payout {p : Policy} {b : Bytes} (h : check p b = .accept) :
     ∃ m, decodeTx b = .ok m ∧ ∀ ix ∈ m.ixs, ∀ ph payout salt pr pv,
       opOf m ix = some (.esc (.release ph payout salt pr pv)) →
-      ∃ r ∈ p.payouts, payout = r.payTo ∧ ∃ c k v mint ver amt,
-        acctsOf m ix = [r.escrow, c, k, v, mint, r.payToAccount, token2022Program, ver] ∧
+      ∃ r ∈ p.payouts, payout = r.payTo ∧ ∃ v amt,
+        acctsOf m ix = [r.escrow, r.commitment, r.committer, v, keyAt r.escrowData 36, r.payToAccount, token2022Program,
+          keyAt r.escrowData 248] ∧
         escrowVaultAmount r.escrowData = some (v, amt) ∧ amt ≤ r.amount := by
   obtain ⟨m, hd, -, -, -, hix, -⟩ := accept_facts h
   refine ⟨m, hd, fun ix hx ph payout salt pr pv hop => ?_⟩
   obtain ⟨op, hop', hal⟩ := (hix ix hx).2.2
   rw [hop] at hop'
   cases hop'
-  obtain ⟨r, hr, c, k, v, mint, ver, amt, ha, hp, he, hle⟩ := hal
-  exact ⟨r, hr, hp, c, k, v, mint, ver, amt, ha, he, hle⟩
+  obtain ⟨r, hr, v, amt, ha, hp, he, hle⟩ := hal
+  exact ⟨r, hr, hp, v, amt, ha, he, hle⟩
 
 theorem kindOf_escrow : kindOf escrowProgram = some .escrow := by decide
 

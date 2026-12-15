@@ -12,13 +12,18 @@ def escrow : Pubkey := List.replicate 32 20
 def vault : Pubkey := List.replicate 32 23
 def payTo : Pubkey := List.replicate 32 40
 def payToAccount : Pubkey := List.replicate 32 25
+def commitment : Pubkey := List.replicate 32 21
+def committer : Pubkey := List.replicate 32 22
+def mint : Pubkey := List.replicate 32 24
+def verifier : Pubkey := List.replicate 32 26
 
-/-- Escrow account data: 480 bytes, vault at 68, reward amount (u64) at 312. -/
+/-- Escrow account data: 480 bytes, mint at 36, vault at 68, verifier at 248, reward amount (u64) at 312. -/
 def escrowData (amount : Nat) : Bytes :=
-  List.replicate 68 0 ++ vault ++ List.replicate 212 0 ++ encLE 8 amount ++ List.replicate 160 0
+  List.replicate 36 0 ++ mint ++ vault ++ List.replicate 148 0 ++ verifier ++ List.replicate 32 0 ++ encLE 8 amount ++
+    List.replicate 160 0
 
 def record (amount : Nat) : Payout :=
-  { escrow, payTo, payToAccount, amount, escrowData := escrowData 1000000 }
+  { escrow, commitment, committer, payTo, payToAccount, amount, escrowData := escrowData 1000000 }
 
 def policyWith (r : Payout) : Policy where
   agent := keeper
@@ -38,8 +43,7 @@ def releaseData (to : Pubkey) : Bytes :=
 /-- keys: keeper, escrow, commitment, committer, vault, mint, payout token account, Token-2022, verifier, program. -/
 def msgWith (payAcct prog : Pubkey) (ixs : List CIx) : Msg :=
   { versioned := true, header := ⟨1, 0, 5⟩,
-    keys := [keeper, escrow, List.replicate 32 21, List.replicate 32 22, vault, List.replicate 32 24, payAcct,
-      token2022Program, List.replicate 32 26, prog],
+    keys := [keeper, escrow, commitment, committer, vault, mint, payAcct, token2022Program, verifier, prog],
     blockhash := List.replicate 32 9, ixs }
 
 def release (to : Pubkey) : CIx := ⟨9, [1, 2, 3, 4, 5, 6, 7, 8], releaseData to⟩
@@ -70,5 +74,24 @@ theorem extra_rotate : checkMsg policy (msgWith payToAccount escrowProgram
 /-- G1: the same bytes sent to a different program -/
 theorem other_program :
     checkMsg policy (msgWith payToAccount (List.replicate 32 50) [release payTo]) = .reject .programNotAllowed := by decide +kernel
+
+/-- `releaseMsg` with key `i` replaced by `k` (2 commitment, 3 committer, 5 mint, 8 verifier). -/
+def swapKey (i : Nat) (k : Pubkey) : Msg := { releaseMsg with keys := releaseMsg.keys.set i k }
+
+/-- G6: the release names another commitment account -/
+theorem commitment_swapped : checkMsg policy (swapKey 2 (List.replicate 32 60)) =
+    .reject .payoutMismatch := by decide +kernel
+
+/-- G6: the release names another committer (it gets the commitment's rent and bond back) -/
+theorem committer_swapped : checkMsg policy (swapKey 3 (List.replicate 32 61)) =
+    .reject .payoutMismatch := by decide +kernel
+
+/-- G6: the release names another mint than the escrow's -/
+theorem mint_swapped : checkMsg policy (swapKey 5 (List.replicate 32 62)) =
+    .reject .payoutMismatch := by decide +kernel
+
+/-- G6: the release names another verifier than the escrow's -/
+theorem verifier_swapped : checkMsg policy (swapKey 8 (List.replicate 32 63)) =
+    .reject .payoutMismatch := by decide +kernel
 
 end LeanGuard.EscrowControls

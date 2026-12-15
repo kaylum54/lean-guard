@@ -19,9 +19,14 @@ inductive Asset where
   deriving DecidableEq, Repr
 
 /-- One recorded escrow payout (the bounty's record): which escrow may pay, to whom, at most how much, and the
-escrow account's data as read from chain by the caller (480 bytes; vault at 68, reward amount u64 at 312). -/
+escrow account's data as read from chain by the caller (480 bytes; mint at 36, vault at 68, verifier at 248, reward
+amount u64 at 312). -/
 structure Payout where
   escrow : Pubkey
+  /-- The commitment account the release reveals (`find_program_address(["commit", escrow, hash])`, recorded: the guard
+  cannot check that an address is off the ed25519 curve), and its committer, who gets the commitment's rent and bond. -/
+  commitment : Pubkey
+  committer : Pubkey
   /-- The payout wallet (release data bytes 32..64), and its token account (release account 5). -/
   payTo : Pubkey
   payToAccount : Pubkey
@@ -43,6 +48,8 @@ structure Ata where
   ata : Pubkey
   owner : Pubkey
   mint : Pubkey
+  /-- The account's data length, which the mint's extensions set (Token-2022 with a transfer fee: 182). -/
+  size : Nat
   deriving Repr
 
 /-- One recorded escrow commit: the commitment must be `sha256(proofHash ‖ payTo ‖ salt)` for escrow `escrow`, whose data
@@ -116,9 +123,9 @@ def escrowVaultAmount (d : Bytes) : Option (Pubkey × Nat) :=
 def escrowBond (d : Bytes) : Option Nat :=
   if d.length = 480 then some (decLE ((d.drop 336).take 8)) else none
 
-/-- Rent bound of an associated token account: (128 + 170) × 6960 lamports, a Token-2022 account with the
-ImmutableOwner extension the ATA program adds. A mint whose extensions need a larger account is outside this bound. -/
-def ataRent : Nat := 2074080
+/-- Rent of an associated token account of `size` bytes: (128 + size) × 6960 lamports, at least the 170 bytes of a
+Token-2022 account with the ImmutableOwner extension the ATA program adds (2,074,080). -/
+def ataRent (size : Nat) : Nat := (128 + max 170 size) * 6960
 /-- Rent of the escrow's 130-byte commitment account: (128 + 130) × 6960 lamports. -/
 def commitRent : Nat := 1795680
 
@@ -129,13 +136,18 @@ def commitOk (c : Commit) (h e : Pubkey) : Bool :=
 def burnOk (a : Nat) (acct mint : Pubkey) (x : Burn) : Bool := decide (x.account = acct ∧ x.mint = mint ∧ x.amount = a)
 def ataOk (ata owner mint : Pubkey) (x : Ata) : Bool := decide (x.ata = ata ∧ x.owner = owner ∧ x.mint = mint)
 
+/-- The 32-byte key at offset `o` of account data. -/
+def keyAt (d : Bytes) (o : Nat) : Pubkey := (d.drop o).take 32
+
 /-- A release's accounts [escrow, commitment, committer, vault, mint, payout token account, token program,
-verifier] and payout wallet match record `r`, and the recorded escrow's reward is at most `r.amount`. -/
+verifier] and payout wallet match record `r`: the escrow's own mint (36) and verifier (248) from the recorded data, and
+the recorded escrow's reward is at most `r.amount`. -/
 def releaseOk (r : Payout) (payout : Pubkey) : List Pubkey → Bool
-  | [e, _, _, v, _, t, tp, _] =>
+  | [e, c, k, v, mint, t, tp, ver] =>
     match escrowVaultAmount r.escrowData with
-    | some (v', amt) => decide (e = r.escrow ∧ payout = r.payTo ∧ t = r.payToAccount ∧
-        tp = token2022Program ∧ v' = v ∧ amt ≤ r.amount)
+    | some (v', amt) => decide (e = r.escrow ∧ c = r.commitment ∧ k = r.committer ∧ payout = r.payTo ∧
+        t = r.payToAccount ∧ tp = token2022Program ∧ v' = v ∧ mint = keyAt r.escrowData 36 ∧
+        ver = keyAt r.escrowData 248 ∧ amt ≤ r.amount)
     | none => false
   | _ => false
 
@@ -181,7 +193,9 @@ def spendOf (p : Policy) : Op → List Pubkey → Option (Asset × Nat)
   | .sysTransfer n, _ => some (.sol, n)
   | .tokTransferChecked n _, _ :: mint :: _ => some (.token mint, n)
   | .tokBurnChecked n _, _ :: mint :: _ => some (.token mint, n)
-  | .ataCreateIdempotent, _ => some (.sol, ataRent)
+  | .ataCreateIdempotent, [_, ata, owner, mint, _, _] =>
+    -- the largest recorded size among the records this create matches
+    some (.sol, ((p.atas.filter (ataOk ata owner mint)).map (ataRent ·.size)).foldl max 0)
   | .esc (.commit h), _ :: e :: _ =>
     -- the largest bond among the records this commit matches, not the first record on the escrow
     some (.sol, commitRent + ((p.commits.filter (commitOk · h e)).map fun c => (escrowBond c.escrowData).getD 0).foldl max 0)
@@ -194,7 +208,7 @@ def takeOne {α} (f : α → Bool) : List α → Option (List α)
 
 /-- G10: the policy left once `ix` has used up the first record it matches; `none` if no unused record matches. The
 records of one kind that match an instruction are exactly those with its key (burn: account, mint, amount; ATA: ata,
-owner, mint; commit: escrow, hash; release: escrow, payee, token account, vault), so taking the first loses nothing. -/
+owner, mint; commit: escrow, hash; release: escrow, commitment, committer, payee, token account, vault, mint, verifier), so taking the first loses nothing. -/
 def useRecord (m : Msg) (p : Policy) (ix : CIx) : Option Policy :=
   match opOf m ix, acctsOf m ix with
   | some (.tokBurnChecked a _), [acct, mint, _] => (takeOne (burnOk a acct mint) p.burns).map ({ p with burns := · })

@@ -49,7 +49,7 @@ theorem two_different_burns :
     checkMsg (policyB [burnRec 1000000, burnRec 2000000] []) (msgT [burn 2000000, burn 1000000]) = .accept := by
   decide +kernel
 
-def ataRec : Ata := { ata := IntentControls.dest, owner := IntentControls.owner, mint := IntentControls.mint }
+def ataRec : Ata := { ata := IntentControls.dest, owner := IntentControls.owner, mint := IntentControls.mint, size := 182 }
 def createAta := IntentControls.createAta 5
 
 /-- G10 / non-vacuity: one ATA create against its record -/

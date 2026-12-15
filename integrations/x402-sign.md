@@ -19,7 +19,7 @@ const bh = await chain.blockhash();
 const tx = compileTransaction(pipe(createTransactionMessage({ version: 0 }), (m) => setTransactionMessageFeePayerSigner(keeper, m),
   (m) => setTransactionMessageLifetimeUsingBlockhash(bh, m), (m) => appendTransactionMessageInstructions([getSetComputeUnitLimitInstruction({ units: 400_000 }), kitIx(rel.ix)], m)));
 const policy = { agent: keeper.address, programs: ['ComputeBudget111111111111111111111111111111', ESCROW_PROGRAM], solCap: '10000000', destinations: [], maxCuPrice: '0',
-  payouts: [{ escrow, payTo: r.payout, payToAccount: await ataFor(r.payout, s.mint), amount: String(rewardOf(s, bounty)), escrowData: Buffer.from((await chain.getAccount(escrow)).data).toString('base64') }] };
+  payouts: [{ escrow, commitment: r.cpda, committer: r.committer, payTo: r.payout, payToAccount: await ataFor(r.payout, s.mint), amount: String(rewardOf(s, bounty)), escrowData: Buffer.from((await chain.getAccount(escrow)).data).toString('base64') }] };
 const dir = mkdtempSync(join(tmpdir(), 'guard-')), pf = join(dir, 'policy.json'); writeFileSync(pf, JSON.stringify(policy));
 const g = spawnSync(process.env.LEAN_GUARD_BIN ?? 'lean-guard', [pf, getBase64EncodedWireTransaction(tx)], { encoding: 'utf8' }); rmSync(dir, { recursive: true, force: true });
 const v = (() => { try { return JSON.parse(g.stdout); } catch { return null; } })();
@@ -33,7 +33,7 @@ Imports to add: `compileTransaction`, `pipe`, `createTransactionMessage`, `setTr
 
 ## What the guard then checks
 
-With that policy, `lean-guard` accepts the release only if (G1, G4, G6, G7 in `PROOFS.md`): the keeper is the only signer and fee payer; the only programs are Compute Budget and the escrow; every escrow instruction is a `release` with exactly 8 accounts, naming the recorded escrow, paying `r.payout` (release data) into `ataFor(r.payout, mint)` through Token-2022; the escrow's data as read just before has that release's vault and a reward of at most `rewardOf(s, bounty)`; no other escrow instruction (open, commit, withdraw, close_commitment, rotate_attestor); fees within 0.01 SOL. Run on the real b-rehearsal release with its record, it accepts (`test/escrow.test.ts`).
+With that policy, `lean-guard` accepts the release only if (G1, G4, G6, G7 in `PROOFS.md`): the keeper is the only signer and fee payer; the only programs are Compute Budget and the escrow; every escrow instruction is a `release` with exactly 8 accounts, naming the recorded escrow, commitment and committer and the escrow's own mint and verifier, paying `r.payout` (release data) into `ataFor(r.payout, mint)` through Token-2022; the escrow's data as read just before has that release's vault and a reward of at most `rewardOf(s, bounty)`; no other escrow instruction (open, commit, withdraw, close_commitment, rotate_attestor); fees within 0.01 SOL. Run on the real b-rehearsal release with its record, it accepts (`test/escrow.test.ts`).
 
 ## What it does not cover
 

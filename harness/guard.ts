@@ -14,12 +14,12 @@ export type Policy = {
   destinations: string[];
   maxCuPrice: string | number;
   // Recorded escrow payouts (G6); escrowData is the escrow account's data (base64) read from chain.
-  payouts?: { escrow: string; payTo: string; payToAccount: string; amount: string | number; escrowData: string }[];
+  payouts?: { escrow: string; commitment: string; committer: string; payTo: string; payToAccount: string; amount: string | number; escrowData: string }[];
   // A fee payer other than the agent (signs first, pays the fee); the agent signs second (G4d).
   feePayer?: string;
   // Recorded intents (G8, G9): exact burns, associated token accounts the agent may create, escrow commits.
   burns?: { account: string; mint: string; amount: string | number }[];
-  atas?: { ata: string; owner: string; mint: string }[];
+  atas?: { ata: string; owner: string; mint: string; size: string | number }[]; // size: the account's data length
   commits?: { escrow: string; payTo: string; proofHash: string; salt: string; escrowData: string }[]; // hashes: 64 hex
 };
 

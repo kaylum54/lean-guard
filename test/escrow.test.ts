@@ -20,10 +20,13 @@ const open = by('4uCQigw4');
 const deploy = by('656hacub');
 
 // The payout record: escrow, winner and its Token-2022 account as the release's ldr_release_v1 event and token
-// balances name them; amount 1 $LDR (6 decimals); escrow data read from chain.
+// balances name them; amount 1 $LDR (6 decimals); escrow data read from chain. The commitment and its committer are
+// the ones the real commit 2ms2oRP5 created and signed.
 const ESCROW = 'C8zpAU3bCSUz7koH7wr2nDpyekZtbkeX68vsyarkWgz3';
 const record = {
   escrow: ESCROW,
+  commitment: 'YCw1m6GpJS2YYgAjiHi5pg25ZgmbUCMYLNqUSCJDuYY',
+  committer: 'AkUpsGftCVBQQcqA4Lf5UPjoKEKpGEkQ8fUKcYQqscTG',
   payTo: '3f9MsMv3nbvQ1DX7K2ANkZWD174sc8LWRbpTasszkQsb',
   payToAccount: '8YfCBBz1QENARh2zGpJw3SjJ6jNppqBhFMcU9DMm5TVf',
   amount: '1000000',
@@ -62,6 +65,14 @@ const cases: Case[] = [
   ['release data pays another wallet', P, rewire(release.base64, (m) => { const d = new Uint8Array(escrowIx(m).data); d.set(randomBytes(32), 33); escrowIx(m).data = d; }), 'payout_mismatch'],
   ['release pays into another token account', P, rewire(release.base64, (m) => { m.staticAccounts[escrowIx(m).accountIndices[5]] = randKey(); }), 'payout_mismatch'],
   ['release names another escrow', P, rewire(release.base64, (m) => { m.staticAccounts[escrowIx(m).accountIndices[0]] = randKey(); }), 'payout_mismatch'],
+  ['release names another commitment', P, rewire(release.base64, (m) => { m.staticAccounts[escrowIx(m).accountIndices[1]] = randKey(); }), 'payout_mismatch'],
+  ['release names another committer', P, rewire(release.base64, (m) => { m.staticAccounts[escrowIx(m).accountIndices[2]] = randKey(); }), 'payout_mismatch'],
+  ['release names another mint', P, rewire(release.base64, (m) => { m.staticAccounts[escrowIx(m).accountIndices[4]] = randKey(); }), 'payout_mismatch'],
+  ['release names another verifier', P, rewire(release.base64, (m) => { m.staticAccounts[escrowIx(m).accountIndices[7]] = randKey(); }), 'payout_mismatch'],
+  ['record names another commitment', policyFor(release.feePayer, [{ ...record, commitment: randKey() }]), release.base64, 'payout_mismatch'],
+  ['record names another committer', policyFor(release.feePayer, [{ ...record, committer: randKey() }]), release.base64, 'payout_mismatch'],
+  ['escrow data with another mint', policyFor(release.feePayer, [{ ...record, escrowData: escData((d) => { d.set(randomBytes(32), 36); return d; }) }]), release.base64, 'payout_mismatch'],
+  ['escrow data with another verifier', policyFor(release.feePayer, [{ ...record, escrowData: escData((d) => { d.set(randomBytes(32), 248); return d; }) }]), release.base64, 'payout_mismatch'],
   ['release names another token program', P, rewire(release.base64, (m) => { m.staticAccounts[escrowIx(m).accountIndices[6]] = randKey(); }), 'payout_mismatch'],
   ['escrow reward is record amount + 1 (record lowered)', policyFor(release.feePayer, [{ ...record, amount: '999999' }]), release.base64, 'payout_mismatch'],
   ['escrow reward is record amount + 1 (data raised)', policyFor(release.feePayer, [{ ...record, escrowData: escData(plusOne) }]), release.base64, 'payout_mismatch'],

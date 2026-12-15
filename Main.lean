@@ -81,6 +81,8 @@ def parsePayout (j : Json) : Except String Payout := do
   let d ← (j.getObjValD "escrowData").getStr?
   pure {
     escrow := ← getKey (j.getObjValD "escrow")
+    commitment := ← getKey (j.getObjValD "commitment")
+    committer := ← getKey (j.getObjValD "committer")
     payTo := ← getKey (j.getObjValD "payTo")
     payToAccount := ← getKey (j.getObjValD "payToAccount")
     amount := ← getNat (j.getObjValD "amount")
@@ -122,7 +124,8 @@ def parsePolicy (j : Json) : Except String Policy := do
       pure { account := ← getKey (b.getObjValD "account"), mint := ← getKey (b.getObjValD "mint"),
              amount := ← getNat (b.getObjValD "amount") }
     atas := ← getList j "atas" fun a => do
-      pure { ata := ← getKey (a.getObjValD "ata"), owner := ← getKey (a.getObjValD "owner"), mint := ← getKey (a.getObjValD "mint") }
+      pure { ata := ← getKey (a.getObjValD "ata"), owner := ← getKey (a.getObjValD "owner"), mint := ← getKey (a.getObjValD "mint"),
+             size := ← getNat (a.getObjValD "size") }
     commits := ← getList j "commits" fun c => do
       pure { escrow := ← getKey (c.getObjValD "escrow"), payTo := ← getKey (c.getObjValD "payTo"),
              proofHash := ← getHex32 c "proofHash", salt := ← getHex32 c "salt", escrowData := ← getBytes c "escrowData" }

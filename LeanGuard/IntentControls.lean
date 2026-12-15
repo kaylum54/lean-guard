@@ -25,7 +25,7 @@ def policy (burnAmount : Nat) : Policy where
   maxCuPrice := 1
   feePayer := some sponsor
   burns := [{ account := source, mint, amount := burnAmount }]
-  atas := [{ ata := dest, owner, mint }]
+  atas := [{ ata := dest, owner, mint, size := 182 }]
 
 /-- keys: sponsor (writable signer), agent (read-only signer), source, dest, mint, owner, programs. -/
 def msgWith (hdr : Header) (ks : List Pubkey) (ixs : List CIx) : Msg :=
@@ -84,5 +84,16 @@ theorem ata_accepted : checkMsg (policy 1000) (msg [createAta 5]) = .accept := b
 
 /-- G9: the same account created for another owner -/
 theorem ata_other_owner : checkMsg (policy 1000) (msg [createAta 2]) = .reject .ataMismatch := by decide +kernel
+
+/-- G2: a Token-2022 ATA for a mint with a transfer fee is 182 bytes (165 + account type + ImmutableOwner and
+TransferFeeAmount entries), rent (128 + 182) × 6960 = 2,157,600 lamports. With the fee (2 signatures, 10,000) the
+true spend is 2,167,600; a SOL cap one below it rejects. Before the record stated the size, the guard counted
+2,074,080 (170 bytes) and accepted. -/
+theorem ata_rent_transfer_fee :
+    checkMsg { policy 1000 with solCap := 2167599 } (msg [createAta 5]) = .reject .overSpend := by decide +kernel
+
+/-- G2 / non-vacuity: the same create at a SOL cap of exactly its rent plus fee -/
+theorem ata_rent_transfer_fee_at_cap :
+    checkMsg { policy 1000 with solCap := 2167600 } (msg [createAta 5]) = .accept := by decide +kernel
 
 end LeanGuard.IntentControls
