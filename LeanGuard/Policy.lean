@@ -234,11 +234,10 @@ def cuPriceOf (m : Msg) : Option Nat := (ops m).findSome? fun | .cuPrice n => so
 def cuLimitOf (m : Msg) : Option Nat := (ops m).findSome? fun | .cuLimit n => some n | _ => none
 
 /-- Worst-case fee in lamports: 5000 per signature plus ceil(price × limit / 10⁶).
-Without an explicit limit, 200k CU per non-Compute-Budget instruction (an over-estimate);
-the runtime caps the limit at 1.4M. -/
+Without an explicit limit, 200k CU per instruction, Compute Budget included (an over-estimate: the runtime
+allocates 3,000 per builtin and 200,000 per other instruction); the runtime caps the limit at 1.4M. -/
 def feeOf (m : Msg) : Nat :=
-  let nonCb := (m.ixs.filter fun ix => progOf m ix ≠ computeBudgetProgram).length
-  let limit := min 1400000 ((cuLimitOf m).getD (200000 * nonCb))
+  let limit := min 1400000 ((cuLimitOf m).getD (200000 * m.ixs.length))
   5000 * m.header.numSig + ((cuPriceOf m).getD 0 * limit + 999999) / 1000000
 
 def capsOk (p : Policy) (m : Msg) : Bool :=

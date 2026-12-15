@@ -2,6 +2,8 @@ import LeanGuard
 open LeanGuard
 #print axioms G1_allowlist
 #print axioms G2_spend_caps
+#print axioms G2_fee_covers_runtime
+#print axioms g2_cb_price_only
 #print axioms G2_closed_effects
 #print axioms G3_no_authority_ops
 #print axioms G4_unknown_rejected

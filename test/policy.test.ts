@@ -67,6 +67,9 @@ const cases: Case[] = [
   ['CU price over max', wire(agent, [price(100_001n), sol(1n)]), 'cu_price_too_high'],
   ['duplicate CU price', wire(agent, [price(1n), price(1n), sol(1n)]), 'duplicate_compute_budget'],
   ['huge CU limit x price fee pushes over cap', wire(agent, [price(100_000n), limit(1_400_000), sol(999_855_001n)]), 'over_spend'],
+  // No limit: 200k CU for each instruction, the CU price included, so fee 5000 + 40000 (the runtime gives it 3000)
+  ['CU price with no limit: the price instruction counts 200k CU too', wire(agent, [price(100_000n), sol(999_955_001n)]), 'over_spend'],
+  ['CU price with no limit: at the cap', wire(agent, [price(100_000n), sol(999_955_000n)]), 'accept'],
   ['fee payer not the agent', wire(friend, [getTransferSolInstruction({ source: A, destination: friend, amount: 1n })]), 'header'],
   ['fee payer not the agent (single signer)', wire(stranger, [getTransferSolInstruction({ source: noop(stranger), destination: friend, amount: 1n })]), 'fee_payer'],
   ['trailing byte after message', extraByte, 'malformed'],

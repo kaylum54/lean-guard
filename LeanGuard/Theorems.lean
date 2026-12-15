@@ -209,6 +209,37 @@ theorem G2_spend_caps {p : Policy} {b : Bytes} (h : check p b = .accept) :
   simp only [capsOk, decide_eq_true_eq, Bool.decide_and, Bool.and_eq_true] at hc
   exact hc.1
 
+/-- G2 fee: `feeOf` is at least the fee the runtime charges. With no `SetComputeUnitLimit`, Agave
+(`calculate_default_compute_unit_limit`) allocates 3,000 CU per builtin instruction, Compute Budget included, and
+200,000 per other instruction, capped at 1.4M; for any split of the instructions into `nb` builtins and `nnb` others,
+5000 per signature plus ceil(price × limit / 10⁶) is at most `feeOf`. Found by the 15 Dec T3 audit (GPT-6.1 Sol,
+GPT-6 Astra): `feeOf` used to give Compute Budget instructions 0 CU. -/
+theorem G2_fee_covers_runtime (m : Msg) (nb nnb : Nat) (h : nb + nnb = m.ixs.length) :
+    5000 * m.header.numSig +
+      ((cuPriceOf m).getD 0 * min 1400000 ((cuLimitOf m).getD (3000 * nb + 200000 * nnb)) + 999999) / 1000000
+      ≤ feeOf m := by
+  unfold feeOf
+  refine Nat.add_le_add_left (Nat.div_le_div_right (Nat.add_le_add_right (Nat.mul_le_mul_left _ ?_) _)) _
+  cases cuLimitOf m <;> simp <;> omega
+
+/-- G2 fee control: a lone `SetComputeUnitPrice(100000)` with no limit costs 5,000 + ceil(100,000 × 3,000 / 10⁶) =
+5,300 lamports on chain, so a 5,000-lamport SOL cap must reject it. `feeOf` counts it 200,000 CU: 25,000. -/
+def cbPriceOnly : Msg :=
+  { versioned := false, header := ⟨1, 0, 1⟩, keys := [List.replicate 32 1, computeBudgetProgram],
+    blockhash := List.replicate 32 9, ixs := [⟨1, [], [3, 160, 134, 1, 0, 0, 0, 0, 0]⟩] }
+
+def cbPricePolicy : Policy where
+  agent := List.replicate 32 1
+  programs := [computeBudgetProgram]
+  solCap := 5000
+  tokenCaps := []
+  tokenAccounts := []
+  destinations := []
+  maxCuPrice := 100000
+
+theorem g2_cb_price_only : feeOf cbPriceOnly = 25000 ∧ checkMsg cbPricePolicy cbPriceOnly = .reject .overSpend := by
+  decide +kernel
+
 /-- G2 (shape): every instruction of an accepted transaction is one of the four allowed
 effects with its exact account list; transfers are signed by the agent as source/authority,
 go to an allowlisted destination, and token transfers come from a registered (source, mint). -/
@@ -422,8 +453,7 @@ transfer of `n` lamports is accepted exactly when `n` plus the 5000-lamport base
 cap. So acceptance happens, and the cap boundary is exact. -/
 theorem nonvacuous_sol_transfer (p : Policy) (dest bh : Pubkey) (n : Nat) (hn : n < 2 ^ 64)
     (hf : p.feePayer = none) (h1 : p.agent ≠ dest) (h2 : p.agent ≠ systemProgram) (h3 : dest ≠ systemProgram)
-    (hs : systemProgram ∈ p.programs) (hd : dest ∈ p.destinations)
-    (hcb : systemProgram ≠ computeBudgetProgram) :
+    (hs : systemProgram ∈ p.programs) (hd : dest ∈ p.destinations) :
     checkMsg p (transferMsg p.agent dest bh n) = .accept ↔ n + 5000 ≤ p.solCap := by
   have hdec : decodeOp .system (encodeOp (.sysTransfer n)) = some (.sysTransfer n) :=
     G5_roundtrip (.sysTransfer n) hn
@@ -434,7 +464,7 @@ theorem nonvacuous_sol_transfer (p : Policy) (dest bh : Pubkey) (n : Nat) (hn : 
   simp only [transferMsg] at hop
   simp [headerOk, signersOk, Policy.signers, hf, transferMsg, ixCheck_none_iff, progOf, acctsOf, Allowed, cbUnique, capsOk,
     ops, spends, spent, spendOf, feeOf, recordsOk, useRecord, cuLimitOf, cuPriceOf, Policy.cap, h1, h2, h3,
-    hs, hd, hcb, hop]
+    hs, hd, hop]
   omega
 
 end LeanGuard
