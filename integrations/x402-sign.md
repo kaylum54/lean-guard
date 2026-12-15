@@ -1,6 +1,8 @@
 # Wiring Lean Guard into Lean Directory's escrow payouts
 
-Not applied. This is the change for the escrow session or Kay to apply in `leansvm`.
+Status, 15 Dec 2026: applied. leansvm wires the guard into every transaction the payout, sponsor and agent keys sign (`packages/x402-payout/src/lean-guard.mjs`, `guardedSend`), including the ATA create, the commit and the burn that this note says the guard cannot check; G6, G8 and G9 in `PROOFS.md` now cover them. The sections below are the original proposal for the release only and are kept for the reasoning; the code in leansvm is the current form.
+
+Original note: this is the change for the escrow session or Kay to apply in `leansvm`.
 
 ## Where a payout is signed
 

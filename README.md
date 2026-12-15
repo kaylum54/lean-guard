@@ -88,7 +88,7 @@ Agent side:
 
 Lean Directory pays bounty winners through its escrow program. A payout is a `release` transaction: Compute Budget `SetComputeUnitLimit` plus the escrow `release`, signed by the keeper key (`packages/x402-payout/src/escrow-flow.mjs` in leansvm). The escrow then pays its own reward by CPI. The decoder in `LeanGuard/Instr.lean` reads all six escrow instructions from the program's source (`programs/bounty-escrow/src/lib.rs`). `test/escrow.test.ts` runs all 4 mainnet transactions of the program and 33 mutated copies through the binary: the one real payout, [4g3BYBzr…](https://solscan.io/tx/4g3BYBzrNPjEsQZVoRnvEuSjMX2dYvATsETLWQtSio9nzjoC7V3tXpyHHSVpdygRPKAd3YXAx8f3sNon6SYWD2AH), is accepted with its record, and every mutation is rejected.
 
-Wired in on leansvm's `escrow-payouts` branch (`packages/x402-payout/src/lean-guard.mjs`, `guardedTx`): every transaction the agent keys sign on the payout rails (the x402 payment, the escrow commit, the escrow release, the reserve burn, the winner's token account) is compiled once, checked as those bytes, and signed only on accept. The fund wallet's own signatures (the escrow open, the Phantom signing page) are not guarded.
+Wired in on leansvm's `prove-upgrades` branch (merged from `escrow-payouts`; `packages/x402-payout/src/lean-guard.mjs`, `guardedTx`): every transaction the agent keys sign on the payout rails (the x402 payment, the escrow commit, the escrow release, the reserve burn, the winner's token account) is compiled once, checked as those bytes, and signed only on accept. The fund wallet's own signatures (the escrow open, the Phantom signing page) are not guarded.
 
 ## Threat model
 
@@ -125,12 +125,15 @@ LeanGuard/Bytes.lean      little-endian ints, compact-u16, fixed reads
 LeanGuard/Instr.lean      program ids, op decoder and encoder
 LeanGuard/Message.lean    message model and wire decoder
 LeanGuard/Policy.lean     policy, rules, fee bound, check
-LeanGuard/Theorems.lean   G1-G7 and non-vacuity
+LeanGuard/Sha256.lean     SHA-256 for the commit hash (G8)
+LeanGuard/Theorems.lean   G1-G9 and non-vacuity (G10 is kernel-checked examples only)
 LeanGuard/Controls.lean   kernel-checked verdicts on kit-built messages (generated)
+LeanGuard/IntentControls.lean  kernel-checked verdicts for x402, burn, memo and ATA shapes
+LeanGuard/ReuseControls.lean   kernel-checked record-reuse verdicts (G10)
 LeanGuard/EscrowControls.lean  kernel-checked escrow release verdicts and mutations (hand-written)
 Main.lean                 CLI (unproved glue)
 harness/                  guard client, guardedSign, MCP server
 test/                     policy, differential, real-mainnet, escrow, harness tests
-integrations/             changes other repos need to call the guard (not applied)
+integrations/             the change the escrow release needed to call the guard (a proposal, since applied in leansvm; see its header)
 demo/                     LiteSVM demo and its log
 ```
