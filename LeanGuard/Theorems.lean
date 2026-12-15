@@ -143,7 +143,7 @@ theorem ixCheck_none_iff (p : Policy) (m : Msg) (ix : CIx) :
 theorem checkMsg_accept_iff (p : Policy) (m : Msg) :
     checkMsg p m = .accept ↔
       headerOk p m = true ∧ signersOk p m = true ∧ m.keys.Nodup ∧
-      (∀ ix ∈ m.ixs, ixCheck p m ix = none) ∧ cbUnique m = true ∧ capsOk p m = true := by
+      (∀ ix ∈ m.ixs, ixCheck p m ix = none) ∧ recordsOk p m = true ∧ cbUnique m = true ∧ capsOk p m = true := by
   unfold checkMsg
   (repeat' split) <;> simp_all [List.findSome?_eq_none_iff]
   rename_i heq
@@ -180,7 +180,7 @@ theorem accept_facts {p : Policy} {b : Bytes} (h : check p b = .accept) :
         ∃ op, opOf m ix = some op ∧ Allowed p op (acctsOf m ix)) ∧
       cbUnique m = true ∧ capsOk p m = true := by
   obtain ⟨m, hd, ha⟩ := check_accept h
-  obtain ⟨h1, h2, h3, h4, h5, h6⟩ := (checkMsg_accept_iff p m).1 ha
+  obtain ⟨h1, h2, h3, h4, -, h5, h6⟩ := (checkMsg_accept_iff p m).1 ha
   exact ⟨m, hd, h1, h2, h3, fun ix hix => (ixCheck_none_iff p m ix).1 (h4 ix hix), h5, h6⟩
 
 /-! ## G2 spend caps -/
@@ -429,7 +429,7 @@ theorem nonvacuous_sol_transfer (p : Policy) (dest bh : Pubkey) (n : Nat) (hn : 
   rw [checkMsg_accept_iff]
   simp only [transferMsg] at hop
   simp [headerOk, signersOk, Policy.signers, hf, transferMsg, ixCheck_none_iff, progOf, acctsOf, Allowed, cbUnique, capsOk,
-    ops, spends, spent, spendOf, feeOf, cuLimitOf, cuPriceOf, Policy.cap, h1, h2, h3,
+    ops, spends, spent, spendOf, feeOf, recordsOk, useRecord, cuLimitOf, cuPriceOf, Policy.cap, h1, h2, h3,
     hs, hd, hcb, hop]
   omega
 

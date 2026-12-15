@@ -7,7 +7,7 @@ import LeanGuard.Sha256
 It accepts a closed set of effects only: System `Transfer`; SPL Token or Token-2022 `TransferChecked` from a
 registered (source, mint) pair; Compute Budget `SetComputeUnitLimit` / `SetComputeUnitPrice`; Memo signed by the agent
 only; and, each only as an exact recorded intent, Token or Token-2022 `BurnChecked`, associated token account
-`CreateIdempotent`, and the bounty escrow's `release` and `commit`. Every other decoded op (unchecked Transfer, unchecked
+`CreateIdempotent`, and the bounty escrow's `release` and `commit`; each record authorizes at most one instruction. Every other decoded op (unchecked Transfer, unchecked
 Burn, Approve, ApproveChecked, SetAuthority, CloseAccount; escrow open, withdraw, close_commitment, rotate_attestor) and
 every instruction without a decoder is rejected. -/
 
@@ -182,9 +182,31 @@ def spendOf (p : Policy) : Op → List Pubkey → Option (Asset × Nat)
   | .tokTransferChecked n _, _ :: mint :: _ => some (.token mint, n)
   | .tokBurnChecked n _, _ :: mint :: _ => some (.token mint, n)
   | .ataCreateIdempotent, _ => some (.sol, ataRent)
-  | .esc (.commit _), _ :: e :: _ =>
-    some (.sol, commitRent + (((p.commits.find? (·.escrow = e)).bind (escrowBond ·.escrowData)).getD 0))
+  | .esc (.commit h), _ :: e :: _ =>
+    -- the largest bond among the records this commit matches, not the first record on the escrow
+    some (.sol, commitRent + ((p.commits.filter (commitOk · h e)).map fun c => (escrowBond c.escrowData).getD 0).foldl max 0)
   | _, _ => none
+
+/-- `l` without its first element satisfying `f`; `none` if no element does. -/
+def takeOne {α} (f : α → Bool) : List α → Option (List α)
+  | [] => none
+  | x :: xs => if f x then some xs else (takeOne f xs).map (x :: ·)
+
+/-- G10: the policy left once `ix` has used up the first record it matches; `none` if no unused record matches. The
+records of one kind that match an instruction are exactly those with its key (burn: account, mint, amount; ATA: ata,
+owner, mint; commit: escrow, hash; release: escrow, payee, token account, vault), so taking the first loses nothing. -/
+def useRecord (m : Msg) (p : Policy) (ix : CIx) : Option Policy :=
+  match opOf m ix, acctsOf m ix with
+  | some (.tokBurnChecked a _), [acct, mint, _] => (takeOne (burnOk a acct mint) p.burns).map ({ p with burns := · })
+  | some .ataCreateIdempotent, [_, ata, owner, mint, _, _] =>
+    (takeOne (ataOk ata owner mint) p.atas).map ({ p with atas := · })
+  | some (.esc (.commit h)), [_, e, _, _, _] => (takeOne (commitOk · h e) p.commits).map ({ p with commits := · })
+  | some (.esc (.release _ payout _ _ _)), accts =>
+    (takeOne (releaseOk · payout accts) p.payouts).map ({ p with payouts := · })
+  | _, _ => some p
+
+/-- G10: each recorded burn, ATA, commit and payout authorizes at most one instruction of the transaction. -/
+def recordsOk (p : Policy) (m : Msg) : Bool := (m.ixs.foldlM (useRecord m) p).isSome
 
 def spends (p : Policy) (m : Msg) : List (Asset × Nat) :=
   m.ixs.filterMap fun ix => (opOf m ix).bind (spendOf p · (acctsOf m ix))
@@ -228,7 +250,8 @@ def checkMsg (p : Policy) (m : Msg) : Verdict :=
   else match m.ixs.findSome? (ixCheck p m) with
     | some r => .reject r
     | none =>
-      if ¬ cbUnique m then .reject .duplicateComputeBudget
+      if ¬ recordsOk p m then .reject .intentReused
+      else if ¬ cbUnique m then .reject .duplicateComputeBudget
       else if capsOk p m then .accept else .reject .overSpend
 
 def check (p : Policy) (b : Bytes) : Verdict :=

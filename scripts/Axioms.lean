@@ -46,3 +46,17 @@ open LeanGuard
 #print axioms LeanGuard.IntentControls.memo_other_signer
 #print axioms LeanGuard.IntentControls.ata_accepted
 #print axioms LeanGuard.IntentControls.ata_other_owner
+#print axioms LeanGuard.ReuseControls.one_burn_one_record
+#print axioms LeanGuard.ReuseControls.two_burns_one_record
+#print axioms LeanGuard.ReuseControls.two_burns_one_record_mixed_programs
+#print axioms LeanGuard.ReuseControls.two_burns_two_records
+#print axioms LeanGuard.ReuseControls.two_different_burns
+#print axioms LeanGuard.ReuseControls.one_ata_one_record
+#print axioms LeanGuard.ReuseControls.two_atas_one_record
+#print axioms LeanGuard.ReuseControls.h8_eq
+#print axioms LeanGuard.ReuseControls.h9_eq
+#print axioms LeanGuard.ReuseControls.one_commit_one_record
+#print axioms LeanGuard.ReuseControls.two_commits_one_record
+#print axioms LeanGuard.ReuseControls.commit_bond_of_matched_record
+#print axioms LeanGuard.ReuseControls.two_releases_one_record
+#print axioms LeanGuard.ReuseControls.two_releases_two_records

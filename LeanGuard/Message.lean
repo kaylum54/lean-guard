@@ -28,6 +28,7 @@ inductive Reason where
   | commitMismatch       -- G8: escrow commit not matching a recorded commit (escrow, sha256 of proof hash, payee, salt)
   | burnMismatch         -- G9: BurnChecked not matching a recorded burn (account, mint, amount)
   | ataMismatch          -- G9: CreateIdempotent not matching a recorded (account, owner, mint)
+  | intentReused         -- G10: a second instruction on a recorded burn, ATA, commit or payout already used
   deriving DecidableEq, Repr
 
 structure Header where

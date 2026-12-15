@@ -141,6 +141,7 @@ def reasonStr (r : Reason) : String :=
   | .duplicateComputeBudget => "duplicate_compute_budget"
   | .overSpend => "over_spend" | .payoutMismatch => "payout_mismatch"
   | .commitMismatch => "commit_mismatch" | .burnMismatch => "burn_mismatch" | .ataMismatch => "ata_mismatch"
+  | .intentReused => "intent_reused"
 
 def report (p : Policy) (b : Bytes) : Json × UInt32 :=
   let v := check p b
